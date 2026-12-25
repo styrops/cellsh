@@ -1,0 +1,16 @@
+# What all commands in this cell share. Each command has a file of its own next
+# to this one, such as wget.rules, with what it may send:
+#
+#   allow GET https://www.example.com/*
+#
+# Nothing else may leave the cell. Here you can give names to sites and to kinds
+# of values, and write down what no rule may ever allow:
+#
+#   site conveyor http://10.0.0.5
+#   type percent number 0 to 80
+#   never PUT conveyor /speed
+#     body
+#       percent above 80
+#
+# `cellsh rules check NAME` tells what the rules mean, and `cellsh rules apply NAME`
+# makes them count.

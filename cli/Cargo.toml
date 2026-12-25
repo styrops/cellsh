@@ -1,0 +1,32 @@
+[package]
+name = "cellsh"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+base64 = "0.22"
+cellsh-bank = { path = "../bank" }
+cellsh-membrane = { path = "../membrane" }
+cellsh-runtime = { path = "../runtime" }
+cap = "0.1"
+cellsh-shell = { path = "../shell" }
+# Also when a terminal is closed.
+ctrlc = { version = "3", features = ["termination"] }
+getrandom = "0.4"
+rpassword = "7"
+# With `buffer-redux`, what is typed ahead is kept.
+rustyline = { version = "19", default-features = false, features = ["buffer-redux"] }
+unicode-width = "0.2"
+sha2 = "0.11"
+ureq = { version = "3", default-features = false, features = ["rustls"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["event", "fs", "net", "process", "pty", "stdio", "termios"] }
+vt100 = "0.18"
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto", "pem"] }
+rustls = "0.23"
+portable-pty = "0.9"
+tempfile = "3"

@@ -1,0 +1,11 @@
+[workspace]
+resolver = "3"
+members = ["shell", "runtime", "bank", "membrane", "cli"]
+# Programs are built for WebAssembly on their own, see the Makefile.
+exclude = ["programs"]
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+

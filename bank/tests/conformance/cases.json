@@ -1,0 +1,168 @@
+{
+  "passphrase": "conformance",
+  "publisher_id": "16279109b7e4a5bb2e003d185777aa4266b82edfb221dbe0ca73992a68dc8543",
+  "cases": [
+    {
+      "file": "bundle-byte-flipped.bank",
+      "description": "one bundle byte changed after signing",
+      "outcome": "invalid"
+    },
+    {
+      "file": "encrypted-1.0.0.bank",
+      "description": "valid-1.0.0.bank encrypted with the passphrase",
+      "outcome": "encrypted",
+      "release_id": "2673cf8fc5b002cb47e54ed2c9721205c81ea4bad387bbf45910e3b5a834d387",
+      "tag": "v1.0.0",
+      "commit": "10f75fd8dccd05c8730fb16b9c07c75a4b521319",
+      "files": 7
+    },
+    {
+      "file": "extra-entry.bank",
+      "description": "a fourth archive entry",
+      "outcome": "invalid"
+    },
+    {
+      "file": "foreign-signature.bank",
+      "description": "a signature by a key that does not derive the manifest's publisher",
+      "outcome": "invalid"
+    },
+    {
+      "file": "frozen/okb-0.2-rich-1.0.0.bank",
+      "description": "rich-1.0.0.bank as released in OKB 0.2, without a bank type",
+      "outcome": "valid",
+      "release_id": "6f1b2b9a2104d1ed91133c6d7174452d9221355147e3903eaa25f73a1bb91ed6",
+      "tag": "v1.0.0",
+      "commit": "0e2868aaae889b41de3fa4a20a3e08a6802fef42",
+      "files": 27
+    },
+    {
+      "file": "frozen/okb-0.2-valid-1.0.0.bank",
+      "description": "valid-1.0.0.bank as released in OKB 0.2, without a bank type",
+      "outcome": "valid",
+      "release_id": "7faadde6ace418682b7c95c905d009d0bc43ac7ecf4d0f3ea6ac4e318ae04653",
+      "tag": "v1.0.0",
+      "commit": "f11d14fd71ea5436d6a86d60dba11e703f2ca216",
+      "files": 7
+    },
+    {
+      "file": "manifest-edited.bank",
+      "description": "a file hash in the manifest changed after signing",
+      "outcome": "invalid"
+    },
+    {
+      "file": "manifest-not-canonical.bank",
+      "description": "the signed manifest with a trailing space",
+      "outcome": "invalid"
+    },
+    {
+      "file": "republished-1.0.0.bank",
+      "description": "valid on its own, but a second 1.0.0 of the bank: a catalogue or store must refuse it next to valid-1.0.0.bank",
+      "outcome": "valid",
+      "release_id": "137d5bbb6dbd43b75cc5c28b27db740241cbf20ba4fd699d4b72e558ed44ed4d",
+      "tag": "v1.0.0",
+      "commit": "2c8f52222718f61d936df74d808f66ed25970a82",
+      "files": 7
+    },
+    {
+      "file": "resigned-backslash.bank",
+      "description": "a validly signed release whose tree holds a file name with a backslash",
+      "outcome": "invalid"
+    },
+    {
+      "file": "resigned-dot-git.bank",
+      "description": "a validly signed release whose tree holds a directory named .GIT",
+      "outcome": "invalid"
+    },
+    {
+      "file": "resigned-executable.bank",
+      "description": "a validly signed release whose tree holds an executable entry",
+      "outcome": "invalid"
+    },
+    {
+      "file": "resigned-missing-file.bank",
+      "description": "a validly signed manifest that omits a file of the bundle",
+      "outcome": "invalid"
+    },
+    {
+      "file": "resigned-symlink.bank",
+      "description": "a validly signed release whose tree holds a symlink entry",
+      "outcome": "invalid"
+    },
+    {
+      "file": "resigned-wrong-bank.bank",
+      "description": "a validly signed manifest whose bank name differs from bank.yaml",
+      "outcome": "invalid"
+    },
+    {
+      "file": "resigned-wrong-commit.bank",
+      "description": "a validly signed manifest naming another commit",
+      "outcome": "invalid"
+    },
+    {
+      "file": "resigned-wrong-file-hash.bank",
+      "description": "a validly signed manifest whose file hash does not match the bundle",
+      "outcome": "invalid"
+    },
+    {
+      "file": "rich-1.0.0.bank",
+      "description": "a bank with several sources, parts, sections, figures, positions, a table, items and artwork",
+      "outcome": "valid",
+      "release_id": "2661daf5be3136e0ef3dee480b0a2f129a7960ba0fa3a74db74edeb79f002350",
+      "tag": "v1.0.0",
+      "commit": "c7ddcc67d33172ac26d94e0b57e0ebab221009a1",
+      "files": 27
+    },
+    {
+      "file": "signatures-field-case.bank",
+      "description": "a signatures file with a field name in capitals",
+      "outcome": "invalid"
+    },
+    {
+      "file": "signatures-repeated-field.bank",
+      "description": "a signatures file that holds a field twice",
+      "outcome": "invalid"
+    },
+    {
+      "file": "signatures-trailing-data.bank",
+      "description": "a signatures file with a brace after its object",
+      "outcome": "invalid"
+    },
+    {
+      "file": "truncated.bank",
+      "description": "the release cut short",
+      "outcome": "invalid"
+    },
+    {
+      "file": "typed-2.0.0.bank",
+      "description": "a reference bank: its type is in bank.yaml and in the signed manifest",
+      "outcome": "valid",
+      "release_id": "83e3c0f34c6f37636c949f89137defeb66f5620abf9d7cd02f65770188c818c0",
+      "tag": "v2.0.0",
+      "commit": "cacf99acd904e9fc62cc3577effc2e3fb204d717",
+      "files": 7
+    },
+    {
+      "file": "valid-1.0.0.bank",
+      "description": "a valid release",
+      "outcome": "valid",
+      "release_id": "2673cf8fc5b002cb47e54ed2c9721205c81ea4bad387bbf45910e3b5a834d387",
+      "tag": "v1.0.0",
+      "commit": "10f75fd8dccd05c8730fb16b9c07c75a4b521319",
+      "files": 7
+    },
+    {
+      "file": "valid-1.1.0.bank",
+      "description": "the next release: the paper's text changed, the PDF did not",
+      "outcome": "valid",
+      "release_id": "0b6ed3a28702f31188120c6fd3656c854274ce741934a294d7476752802113c4",
+      "tag": "v1.1.0",
+      "commit": "bc6c101104dd86d1b8c089b790cb3098671779d8",
+      "files": 7
+    },
+    {
+      "file": "wrong-magic.bank",
+      "description": "the start of another version",
+      "outcome": "invalid"
+    }
+  ]
+}

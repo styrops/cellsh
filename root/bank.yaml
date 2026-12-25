@@ -1,0 +1,6 @@
+okb_version: "0.4"
+id: cellsh-root
+name: cellsh programs
+description: The programs that come with cellsh, to start a cell from.
+type: app
+license: MIT

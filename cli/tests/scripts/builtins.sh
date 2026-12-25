@@ -1,0 +1,18 @@
+echo -n no; echo newline; echo -e 'a\tb\nc\\d\x41\0101'; echo -E 'a\tb'; echo -ne 'x\n'; echo -x -n; echo - a; echo -- b; echo -en 'stop\chere'; echo; echo -e '\e[0m' '\u00e9' '\q'; echo -nE; echo
+printf '%s %s\n' a b c d; printf '%d %5d|%-5d|%05d %+d\n' 42 42 42 42 42; printf '%x %X %#x %o %#o\n' 255 255 255 8 8; printf '%c%c\n' abc def; printf '%5s|%-5s|%.2s|%5.1s|\n' ab ab abc abc
+printf '%f %.2f %8.3f|%-8.1f|%e %g %g %g\n' 1.5 2.345 3.14159 2.5 12345.678 0.0001 1000000 123456789; printf '%%|%b|%q|%q\n' 'a\tb' 'a b' "it's"; printf 'no args\n'; printf '%s\n'; printf '%d\n'; printf '[%s]' 1 2 3; echo
+printf -v var '%03d' 7; echo $var; printf '%d %d\n' 0x10 010; printf '%d\n' "'A"; printf '%d\n' abc 2>/dev/null; echo $?; printf '%*d|%-*d|\n' 5 42 5 42; printf '\x41\101\n'; printf '%s' a b; echo; printf '%(%Y-%m-%d)T\n' 0; printf '%i\n' -5; printf -v 'arr[2]' x; echo ${arr[2]} ${!arr[@]}; printf 'a\cb'; echo; printf '%.3d|% d|%u\n' 5 5 5; printf '%5%|\n' 2>/dev/null; printf '%s %d\n' a 1 b; printf '\u00e9 é %5s|\n' é
+read a b c <<< '1 2 3 4'; echo "$a|$b|$c"; read -r a <<< 'a\b'; echo "$a"; read a <<< 'a\b\\c'; echo "$a"; IFS=: read a b <<< 'x:y:z'; echo "$a|$b"; IFS=: read a b <<< 'x:y:'; echo "$a|$b"; IFS=: read a b c <<< 'x::z'; echo "$a|$b|$c"
+read <<< '  spaces  '; echo "[$REPLY]"; read a <<< '  trim me  '; echo "[$a]"; IFS= read a <<< '  keep  '; echo "[$a]"; read -a arr <<< 'p q r'; echo ${#arr[@]} ${arr[1]}; read -d , a <<< 'one,two'; echo $a; read -n 2 a <<< abcdef; echo $a; read -N 3 a <<< 'a bcd'; echo "[$a]"; read a b <<< 'only'; echo "[$b]"; read x < /dev/null; echo $? "[$x]"
+read a b <<< 'one\ word two'; echo "$a|$b"; IFS=', ' read a b c <<< 'x, y,z'; echo "$a|$b|$c"; IFS=, read -a e <<< 'a,,b,'; echo ${#e[@]}
+export E=1; declare -p E; declare -x F=2; readonly R=3; R=4 2>/dev/null; echo $R; declare -r | { while read l; do [[ $l == *' R='* ]] && echo found; done; }; unset R 2>/dev/null; echo $? $R
+declare -i i=3+4; echo $i; declare -l low=ABC; declare -u up=abc; echo $low $up; declare -p i low up; typeset t=v; echo $t; declare +i i; i=3+4; echo $i; declare -n ref=target; target=5; echo $ref; ref=6; echo $target; unset -n ref; echo "[$ref]"
+f() { declare v=1; local -i w=2+2; declare -g gl=3; echo $v $w; }; f; echo "[$v][$w][$gl]"; g() { local a=1 b=$a c; echo "[$a][$b][$c]"; }; a=out; g; h() { local x=1; unset x; echo "[$x]"; }; x=glob; h; echo $x
+set -- a b c; shift; echo $*; shift 2; echo $#; shift; echo $?; set -- -x y; echo $1; set a b; echo $2; set -- ; echo $#
+while getopts ab:c o -a -b val -c rest; do echo "$o ${OPTARG-none} $OPTIND"; done; echo $OPTIND; OPTIND=1; while getopts :ab: o -ab x -z -b; do echo "$o ${OPTARG-none}"; done; OPTIND=1; p() { local OPTIND o; while getopts n:v o; do echo "$o=$OPTARG"; done; shift $((OPTIND-1)); echo "left $*"; }; p -v -n 5 file more; p -vn7 x
+type -t cd if f nothing; command -v cd; command -v nothing; echo $?; command echo cmd; builtin printf 'b\n'; type f > /dev/null; echo $?; f() { echo func; }; command f 2>/dev/null; echo $?
+cd / && pwd; cd - > /dev/null; cd /nope 2>/dev/null; echo $?; cd ""; echo $?; (cd /; pwd); true; echo $_x; : ignored; echo $?; false; echo $?
+trap 'echo bye $?' EXIT; trap -p EXIT; (trap 'echo sub exit' EXIT; echo in sub); trap 'echo err' ERR; false; true; if false; then :; fi; false || true; trap - ERR; false
+echo 'echo sourced $1 $x; sv=1; return 5; echo never' > src; . ./src arg; echo $? $sv; source ./src; echo $?
+x=1 y=2; x=5 f; echo $x; x=5 eval 'echo $x'; echo $x; IFS=, eval 'l="a,b"; echo $l'; let 'z=1'; caller; echo $?; unset nothing; echo $?; unset -v x; echo "[$x]"
+x=5 y=$x; echo $y; a=1 b=$a; echo $b; a=1; a=2 echo $a; a+=3; echo $a; a=b=c; echo $a; a="x=y"; echo $a; exit 9

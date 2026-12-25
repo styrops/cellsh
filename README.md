@@ -1,0 +1,58 @@
+# cellsh
+
+A Bash-compatible shell with a closed space around it, for AI agents and people who work
+with real equipment.
+
+An AI agent is at its best with a shell. But an ordinary shell can do everything that your
+account can do, and one wrong command can reach a machine that moves. In cellsh the agent
+works in a **cell**: it has its own files and programs, and sees nothing of the computer
+around it. The only way out is the **membrane**, where a person has written down what may be
+sent. Here `wget` may set the speed of a conveyor belt, up to 80 percent:
+
+    site conveyor http://10.0.0.5
+      local
+
+    allow PUT conveyor /speed
+      body
+        percent number 0 to 80
+
+A request with 95 is stopped, whatever the script that sent it looks like:
+
+    stopped /bin/wget  PUT http://10.0.0.5/speed
+        body.percent is 95, but may be number 0 to 80 (wget.rules, line 4)
+
+- **Bash as you know it**, with loops, pipes and functions. It is an interpreter of its own.
+- **Every program is WebAssembly.** No Linux program runs in a cell.
+- **Everything is written down.** Each command is logged, and each one that changes files is
+  a commit in git.
+- **Sessions like in tmux.** Leave an agent working, come back later, or watch it live.
+
+**This is a first version.** Nobody outside the project has reviewed how safe it is. Do not
+use it with real equipment that can hurt somebody.
+
+## Try it
+
+Needs Linux, Rust 1.98 or later, a C compiler and `make`.
+
+    rustup target add wasm32-wasip1
+    make build
+
+    bin/cellsh new work                     # make a cell
+    bin/cellsh work                         # go there
+    bin/cellsh work -c 'echo hi > a; ls'    # or run one command in it
+
+## Documentation
+
+- [Why cellsh](docs/WHY.md): the problem, who it is for, and how it differs from Docker
+- [Getting started](docs/GETTING_STARTED.md): your first cell, session and rule
+- [How it works](docs/HOW_IT_WORKS.md): cells, sessions, programs, the membrane and the code
+- [The membrane](docs/MEMBRANE.md): the whole language for rules
+- [Reference](docs/REFERENCE.md): everything in detail
+
+## Tests
+
+    make test        # also needs Bash 5.2 and Vim 9, to compare with
+
+## Licence
+
+MIT

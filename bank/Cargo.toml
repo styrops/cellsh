@@ -1,0 +1,19 @@
+[package]
+name = "cellsh-bank"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+age = "0.12"
+flate2 = "1"
+k256 = { version = "0.14", features = ["ecdsa"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml_ng = "0.10"
+sha1 = "0.11"
+sha2 = "0.11"
+sha3 = "0.12"
+
+[dev-dependencies]
+tempfile = "3"

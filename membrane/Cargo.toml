@@ -1,0 +1,9 @@
+[package]
+name = "cellsh-membrane"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "dfa-build", "dfa-search"] }
+regex-syntax = "0.8"

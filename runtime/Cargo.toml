@@ -1,0 +1,12 @@
+[package]
+name = "cellsh-runtime"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cellsh-shell = { path = "../shell" }
+wasmtime = { version = "52", default-features = false, features = ["runtime", "cranelift", "parallel-compilation", "std"] }
+
+[dev-dependencies]
+wat = "1"
