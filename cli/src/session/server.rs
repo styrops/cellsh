@@ -13,12 +13,12 @@ use std::time::{Duration, Instant};
 
 use rustix::event::{PollFd, PollFlags, Timespec, poll};
 use rustix::io::{FdFlags, fcntl_setfd, ioctl_fionbio};
-use rustix::process::setsid;
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{Winsize, tcsetwinsize};
 
 use super::screen::{Picture, Screen};
-use super::{at, receive, send, socket, to_client, to_server, unpack};
+use super::{at, go_to_background, receive, send, socket, to_client, to_server, unpack};
+use crate::cron::{self, Ended};
 use crate::repository::Result;
 
 /// How long to wait before looking whether the session should end.
@@ -249,16 +249,35 @@ fn new_terminal(size: (u16, u16)) -> io::Result<(File, File)> {
 }
 
 /// Runs the shell of a session, until it ends. `args` are for it.
-pub fn serve(cell: &Path, number: u32, size: (u16, u16), args: &[String]) -> Result<()> {
+/// With a `limit` it is a job of a schedule.
+pub fn serve(
+    cell: &Path,
+    number: u32,
+    size: (u16, u16),
+    limit: Option<Duration>,
+    args: &[String],
+) -> Result<()> {
     let failed = |error: io::Error| format!("the session cannot start: {error}");
-    // So it goes on when the terminal that started it is closed.
-    setsid().map_err(|error| failed(error.into()))?;
+    go_to_background()?;
     let path = socket(cell, number)?;
     let listener = UnixListener::bind(&path).map_err(at(&path))?;
-    let result = run(&listener, &path, number, size, args).map_err(failed);
+    let result = run(&listener, &path, number, size, limit, args).map_err(failed);
     // Nobody can come any more.
     let _ = fs::remove_file(&path);
-    result
+    let end = result?;
+    if limit.is_some() {
+        let name = args.iter().skip_while(|arg| *arg != "--name").nth(1).map_or("", String::as_str);
+        let End { status, time, too_long, output } = end;
+        return cron::ended(cell, &Ended { name, number, status, time, too_long, output: &output });
+    }
+    Ok(())
+}
+
+struct End {
+    status: i32,
+    time: Duration,
+    too_long: bool,
+    output: String,
 }
 
 fn run(
@@ -266,8 +285,10 @@ fn run(
     path: &Path,
     number: u32,
     size: (u16, u16),
+    limit: Option<Duration>,
     args: &[String],
-) -> io::Result<()> {
+) -> io::Result<End> {
+    let start = Instant::now();
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     let (ours, theirs) = new_terminal(size)?;
     let mut shell = Command::new(std::env::current_exe()?)
@@ -281,13 +302,14 @@ fn run(
         .spawn()?;
     let mut output = ours.try_clone()?;
     let state = State {
-        screen: Screen::new(size),
+        screen: Screen::new(size, limit.is_some()),
         size,
         sized: Instant::now(),
         version: 1,
         terminals: BTreeMap::new(),
         next: 0,
-        last: None,
+        // A schedule types the command of a job.
+        last: limit.map(|_| (0, "cron".to_string())),
         shell: Some(ours),
         ended: None,
     };
@@ -305,7 +327,12 @@ fn run(
     rustix::stdio::dup2_stdout(File::options().write(true).open("/dev/null")?)?;
 
     let mut buffer = [0; 65536];
+    let mut too_long = false;
     while server.state().shell.is_some() {
+        if limit.is_some_and(|limit| start.elapsed() > limit) {
+            too_long = true;
+            break;
+        }
         server.fit();
         let mut from_shell = [PollFd::new(&output, PollFlags::IN)];
         if poll(&mut from_shell, Some(&PATIENCE)).unwrap_or(0) == 0 {
@@ -321,7 +348,9 @@ fn run(
     drop(output);
     server.state().shell = None;
     let status = wait(&mut shell)?;
+    let time = start.elapsed();
     server.change(|state| state.ended = Some(status));
+    let output = server.state().screen.text();
     // Each terminal is told before this process is gone.
     let start = Instant::now();
     let mut state = server.state();
@@ -329,7 +358,7 @@ fn run(
         let waited = server.changed.wait_timeout(state, LAST_CHANCE);
         state = waited.unwrap_or_else(PoisonError::into_inner).0;
     }
-    Ok(())
+    Ok(End { status, time, too_long, output })
 }
 
 fn wait(shell: &mut Child) -> io::Result<i32> {

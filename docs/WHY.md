@@ -73,4 +73,5 @@ which program and command. The membrane does, and a program in a cell has no oth
 - **Not a judge of good ideas.** A request within the rules is sent, also when it is foolish.
   The rules set the limits, and people write the rules.
 - **Not a full Linux.** There is no `python`, `git` or `apt`.
-- **Not finished**, and not reviewed by others.
+- **Not finished**, and not reviewed by others. The [requirements](REQUIREMENTS.md) show what is
+  built and what is missing.

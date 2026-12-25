@@ -19,6 +19,7 @@ use cellsh_membrane::{COMMON, Counters, Decision, Json, Request, Rules, Site, ch
 use cellsh_shell::{Answer, NoAnswer};
 use sha2::{Digest, Sha256};
 
+use crate::applied;
 use crate::login::{Cover, Login};
 use crate::network::{self, Part, Reply};
 use crate::repository::{Result, replace};
@@ -37,24 +38,24 @@ fn at(path: &Path) -> impl Fn(io::Error) -> String + '_ {
     move |error| format!("{}: {error}", path.display())
 }
 
-fn milliseconds() -> u64 {
+pub fn milliseconds() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as u64
 }
 
-fn text(text: impl Into<String>) -> Json {
+pub fn text(text: impl Into<String>) -> Json {
     Json::Text(text.into())
 }
 
-fn number(number: u64) -> Json {
+pub fn number(number: u64) -> Json {
     // Fits for the next thousands of years.
     Json::parse(&number.to_string()).unwrap_or(Json::Null)
 }
 
-fn fields<const N: usize>(fields: [(&str, Json); N]) -> Json {
+pub fn fields<const N: usize>(fields: [(&str, Json); N]) -> Json {
     Json::Fields(fields.map(|(name, value)| (name.to_string(), value)).to_vec())
 }
 
-fn text_of<'a>(json: &'a Json, name: &str) -> Option<&'a str> {
+pub fn text_of<'a>(json: &'a Json, name: &str) -> Option<&'a str> {
     match json.field(name) {
         Some(Json::Text(text)) => Some(text),
         _ => None,
@@ -62,7 +63,7 @@ fn text_of<'a>(json: &'a Json, name: &str) -> Option<&'a str> {
 }
 
 /// Reads a file, or `None` if there is none.
-fn read(path: &Path) -> Result<Option<String>> {
+pub fn read(path: &Path) -> Result<Option<String>> {
     match fs::read_to_string(path) {
         Ok(text) => Ok(Some(text)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -126,7 +127,13 @@ impl Accepted {
         files.iter().map(read).collect::<Option<_>>().map(Accepted).ok_or_else(wrong)
     }
 
-    pub fn save(&self, cell: &Path) -> Result<()> {
+    /// Lets these rules count. `why` is for the history, where they are first.
+    pub fn save(&self, cell: &Path, why: &str) -> Result<()> {
+        let file = |file: &RuleFile| {
+            (format!("{DRAFTS}/{}.rules", file.name), Rc::new(file.text.clone().into_bytes()))
+        };
+        let is_rule = |path: &str| path.starts_with(DRAFTS);
+        applied::record(cell, self.0.iter().map(file).collect(), is_rule, why)?;
         let write = |file: &RuleFile| {
             let mut written = vec![("name", &file.name), ("text", &file.text)];
             if let Some(program) = &file.program {
@@ -185,12 +192,12 @@ pub fn check_logins(rules: &Rules) -> Result<()> {
 }
 
 /// Appends lines to a file for each day. What it cannot write is not done.
-struct Log {
-    folder: PathBuf,
+pub struct Log {
+    pub folder: PathBuf,
 }
 
 impl Log {
-    fn add(&self, now: u64, entry: &Json) -> Result<()> {
+    pub fn add(&self, now: u64, entry: &Json) -> Result<()> {
         let path = self.folder.join(format!("{}.jsonl", &date(now / 1000)[..10]));
         let write = || {
             fs::create_dir_all(&self.folder)?;

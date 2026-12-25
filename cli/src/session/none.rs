@@ -2,6 +2,7 @@
 //! that started it, and ends with it.
 
 use std::path::Path;
+use std::time::Duration;
 
 use crate::repository::Result;
 use crate::turn::Info;
@@ -32,7 +33,19 @@ pub fn terminal_name() -> Option<String> {
     None
 }
 
-pub fn start(_: &Path, _: u32, _: &[String]) -> Result<()> {
+pub fn size() -> (u16, u16) {
+    (80, 24)
+}
+
+pub fn is_there(_: &Path, _: u32) -> bool {
+    false
+}
+
+pub fn go_to_background() -> Result<()> {
+    Err(NONE.to_string())
+}
+
+pub fn start(_: &Path, _: u32, _: (u16, u16), _: Option<Duration>, _: &[String]) -> Result<()> {
     Err(NONE.to_string())
 }
 
@@ -48,6 +61,6 @@ pub fn stop(_: &Path, _: &[Info]) -> Result<()> {
     Err(NONE.to_string())
 }
 
-pub fn serve(_: &Path, _: u32, _: (u16, u16), _: &[String]) -> Result<()> {
+pub fn serve(_: &Path, _: u32, _: (u16, u16), _: Option<Duration>, _: &[String]) -> Result<()> {
     Err(NONE.to_string())
 }

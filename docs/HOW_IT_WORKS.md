@@ -42,6 +42,8 @@ files in the cell, and those are in the history. It can also send what the rules
   has no rules.
 - **The program is only told no.** The reason is in the log, for you.
 
+[Writing rules](RULES.md) explains the language.
+
 When you change the rules, cellsh compares them with every `never` before they count. It looks at
 which requests both could mean, not at examples. It has been tested against the decisions of the
 membrane with thousands of random rules, but it is not a formal proof of the code.
@@ -58,7 +60,11 @@ A cell is an ordinary folder on your computer:
       tree/        the files
       git/         the history
       rules/       the rules that you write
-      membrane/    the rules that count, the log of requests, and counters
+      schedule     what runs at certain times, if you write one
+      applied/     a copy of the rules, and the schedule, that count
+      applied-git/ their history
+      membrane/    the rules as cellsh reads them, the log of requests, and counters
+      cron/        how the jobs of the schedule went
 
 ## Sessions
 

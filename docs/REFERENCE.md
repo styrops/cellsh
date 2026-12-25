@@ -80,6 +80,18 @@ Whoever can use your account can also type in your sessions. cellsh draws the sc
 a program cannot change the title or the clipboard of your terminal, or ask it questions. That
 does not go for a cell that is not kept, or for `-c`.
 
+## Schedules
+
+    cellsh cron check work       # what the file `schedule` of the cell means
+    cellsh cron apply work       # let it count
+    cellsh cron list work        # how the jobs went, and when they run next
+    cellsh cron now work 1       # run job 1 now
+    cellsh cron off work         # `cellsh stop work` does this too
+    cellsh cron start            # run the schedules, after the computer has started
+    cellsh cron service          # a file for systemd, to do that by itself
+
+[Schedules](SCHEDULES.md) explains the lines, and what happens when something goes wrong.
+
 ## What may leave a cell
 
 Nothing, until you write a rule. Programs have no network. They can only ask cellsh to send an
@@ -117,8 +129,8 @@ What a rule does not mention is not allowed, such as another field in the body. 
 cellsh checks that no rule can break it, or shows a request that would. `local` lets a site be on
 a private network, which is not allowed otherwise. A site that
 several commands use belongs in `common.rules`, and then not in the other files. Names for kinds
-of values can be there too. The whole language is in
-[MEMBRANE.md](MEMBRANE.md).
+of values can be there too. [Writing rules](RULES.md) explains the
+language, and [The membrane](MEMBRANE.md) has every detail.
 
 Nothing in a cell can see or change the rules or this log. A program is only told that
 something is not allowed. A copy of a program in another folder has no rules. Everything is

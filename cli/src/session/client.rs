@@ -18,14 +18,21 @@ const LOOK: Duration = Duration::from_millis(100);
 
 const CTRL_C: u8 = 3;
 
-/// Starts a session in the background. `args` are for its shell.
-pub fn start(cell: &Path, number: u32, args: &[String]) -> Result<()> {
+/// Starts a session in the background. `args` are for its shell. With a
+/// `limit` it is a job, which ends after that time.
+pub fn start(
+    cell: &Path,
+    number: u32,
+    (columns, rows): (u16, u16),
+    limit: Option<Duration>,
+    args: &[String],
+) -> Result<()> {
     let failed = |error: io::Error| format!("the session cannot start: {error}");
-    let (columns, rows) = size();
+    let limit = limit.unwrap_or_default().as_secs();
     let mut server = Command::new(std::env::current_exe().map_err(failed)?)
         .arg("--serve")
         .arg(cell)
-        .args([number.to_string(), columns.to_string(), rows.to_string()])
+        .args([number.to_string(), columns.to_string(), rows.to_string(), limit.to_string()])
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

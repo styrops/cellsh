@@ -1,8 +1,10 @@
 //! The `cellsh` command: runs a shell in a cell that lasts, or in a new one
 //! that is gone afterwards.
 
+mod applied;
 mod banks;
 mod cells;
+mod cron;
 mod log;
 mod login;
 mod membrane;
@@ -11,6 +13,7 @@ mod network;
 mod packages;
 mod prompt;
 mod repository;
+mod schedule;
 #[cfg_attr(not(unix), path = "session/none.rs")]
 mod session;
 mod terminal;
@@ -41,6 +44,7 @@ const USAGE: &str =
     "usage: cellsh [OPTION ...] [CELL] [-c COMMAND [NAME [ARGUMENT ...]] | -n SCRIPT | SCRIPT [ARGUMENT ...]]
        cellsh new|list|install|remove|upgrade|rules|log|login|bank|help ...
        cellsh sessions|attach|detach|stop CELL ...
+       cellsh cron ...
 options: --name NAME              call the session so, for `cellsh attach`
          --mount FILE.bank:/PATH  show a knowledge bank in the cell, read-only
          --mount FOLDER:/PATH     work in a git folder: each command that changes files is a commit
@@ -401,13 +405,16 @@ fn start() -> Result<i32, String> {
     if let Some(result) = cells::command(&args) {
         return result;
     }
-    if let [flag, cell, number, columns, rows, rest @ ..] = args.as_slice()
+    if let [flag, cell, number, columns, rows, limit, rest @ ..] = args.as_slice()
         && flag == "--serve"
     {
         let size = (columns.parse().map_err(|_| USAGE)?, rows.parse().map_err(|_| USAGE)?);
         let number = number.parse().map_err(|_| USAGE)?;
+        let limit = limit.parse().map_err(|_| USAGE)?;
+        let limit = (limit > 0).then(|| Duration::from_secs(limit));
         // The one who started it reads it there.
-        let _ = session::serve(cell.as_ref(), number, size, rest).inspect_err(|error| println!("{error}"));
+        let _ =
+            session::serve(cell.as_ref(), number, size, limit, rest).inspect_err(|error| println!("{error}"));
         return Ok(0);
     }
     let all = args.clone();
@@ -440,7 +447,7 @@ fn start() -> Result<i32, String> {
         && session::can_start()
     {
         let number = turn::new_number(folder)?;
-        session::start(folder, number, &all)?;
+        session::start(folder, number, session::size(), None, &all)?;
         return session::attach(folder, name, number, false);
     }
     let (mut shell, machine) = new_cell(&setup)?;

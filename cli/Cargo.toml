@@ -14,6 +14,7 @@ cellsh-shell = { path = "../shell" }
 # Also when a terminal is closed.
 ctrlc = { version = "3", features = ["termination"] }
 getrandom = "0.4"
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 rpassword = "7"
 # With `buffer-redux`, what is typed ahead is kept.
 rustyline = { version = "19", default-features = false, features = ["buffer-redux"] }

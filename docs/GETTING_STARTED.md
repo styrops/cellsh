@@ -124,5 +124,6 @@ There is no command that deletes a cell. It is the folder
 
 ## Next
 
+- [Writing rules](RULES.md)
 - [How it works](HOW_IT_WORKS.md)
 - [Reference](REFERENCE.md), with logins, packages, knowledge banks and what differs from Bash

@@ -7,8 +7,9 @@ use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+pub use cellsh_bank::Files;
 use cellsh_bank::git::{Id, Kind, Objects, id_from_hex, index, loose};
-use cellsh_bank::{Files, Release, hex};
+use cellsh_bank::{Release, hex};
 
 pub type Result<T> = std::result::Result<T, String>;
 

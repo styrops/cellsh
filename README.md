@@ -46,7 +46,10 @@ Needs Linux, Rust 1.98 or later, a C compiler and `make`.
 - [Why cellsh](docs/WHY.md): the problem, who it is for, and how it differs from Docker
 - [Getting started](docs/GETTING_STARTED.md): your first cell, session and rule
 - [How it works](docs/HOW_IT_WORKS.md): cells, sessions, programs, the membrane and the code
-- [The membrane](docs/MEMBRANE.md): the whole language for rules
+- [Writing rules](docs/RULES.md): the rule language step by step, and invariants
+- [The membrane](docs/MEMBRANE.md): every detail of the rules and what they mean
+- [Schedules](docs/SCHEDULES.md): run commands at certain times
+- [Requirements](docs/REQUIREMENTS.md): what cellsh must do, and how far it has come
 - [Reference](docs/REFERENCE.md): everything in detail
 
 ## Tests

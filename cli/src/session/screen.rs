@@ -24,6 +24,8 @@ pub struct Screen {
     gone: VecDeque<String>,
     /// How many went off the top so far, with those that are not kept.
     count: usize,
+    /// The same lines as plain text, if somebody wants it at the end.
+    text: Option<VecDeque<(String, bool)>>,
 }
 
 /// What a terminal should show.
@@ -48,10 +50,16 @@ fn lines(screen: &vt100::Screen) -> impl Iterator<Item = String> + '_ {
     screen.rows_formatted(0, screen.size().1.get().saturating_add(1))
 }
 
+/// Each line, with whether it goes on in the next one.
+fn plain(screen: &vt100::Screen) -> impl Iterator<Item = (String, bool)> + '_ {
+    let rows = screen.rows(0, screen.size().1.get());
+    rows.enumerate().map(|(row, line)| (line, screen.row_wrapped(row as u16)))
+}
+
 impl Screen {
-    pub fn new((columns, rows): (u16, u16)) -> Self {
+    pub fn new((columns, rows): (u16, u16), keeps_text: bool) -> Self {
         let parser = vt100::Parser::new(at_least_one(rows), at_least_one(columns), STEP);
-        Screen { parser, gone: VecDeque::new(), count: 0 }
+        Screen { parser, gone: VecDeque::new(), count: 0, text: keeps_text.then(VecDeque::new) }
     }
 
     pub fn write(&mut self, bytes: &[u8]) {
@@ -75,11 +83,37 @@ impl Screen {
             screen.set_scrollback(left);
             let part = left.min(rows);
             self.gone.extend(lines(screen).take(part));
+            if let Some(text) = &mut self.text {
+                text.extend(plain(screen).take(part));
+            }
             self.count += part;
             left -= part;
         }
         screen.clear_scrollback();
         self.gone.drain(..self.gone.len().saturating_sub(MAX_GONE));
+        if let Some(text) = &mut self.text {
+            text.drain(..text.len().saturating_sub(MAX_GONE));
+        }
+    }
+
+    /// All of it as plain text, but not more than the last lines.
+    pub fn text(&self) -> String {
+        let mut all = String::new();
+        if self.count > MAX_GONE {
+            all.push_str("(earlier lines are left out)\n");
+        }
+        for (line, goes_on) in self.text.iter().flatten().cloned().chain(plain(self.parser.screen())) {
+            all.push_str(&line);
+            if !goes_on {
+                all.push('\n');
+            }
+        }
+        let end = all.trim_end().len();
+        all.truncate(end);
+        if !all.is_empty() {
+            all.push('\n');
+        }
+        all
     }
 
     /// The picture, with the lines that went off the top since `count`.

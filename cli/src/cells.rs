@@ -11,6 +11,7 @@ use cellsh_membrane::{COMMON, Rules, abilities};
 use cellsh_shell::files::Files;
 
 use crate::banks::{Access, plain};
+use crate::cron;
 use crate::log;
 use crate::membrane::{self, Accepted, RuleFile};
 use crate::mount::Mount;
@@ -19,8 +20,8 @@ use crate::repository::{Change, Repository, Result};
 use crate::session;
 use crate::turn::{self, Info, Presence, Turn};
 
-const COMMANDS: [&str; 14] = [
-    "attach", "bank", "detach", "help", "install", "list", "log", "login", "new", "remove", "rules",
+const COMMANDS: [&str; 15] = [
+    "attach", "bank", "cron", "detach", "help", "install", "list", "log", "login", "new", "remove", "rules",
     "sessions", "stop", "upgrade",
 ];
 
@@ -66,7 +67,7 @@ pub fn find(name: &str) -> Option<PathBuf> {
     (is_name(name) && folder.is_dir()).then_some(folder)
 }
 
-fn existing(name: &str) -> Result<PathBuf> {
+pub fn existing(name: &str) -> Result<PathBuf> {
     find(name).ok_or_else(|| format!("there is no cell {name:?}. `cellsh list` shows them"))
 }
 
@@ -209,6 +210,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
                 access.passphrase_file = given.next().map(PathBuf::from);
             }
             "--rules" if command == "install" => with_rules = true,
+            "--background" if command == "cron" => names.push(arg.as_str()),
             "--watch" if command == "attach" => watches = true,
             "--stopped" if command == "log" => only_stopped = true,
             _ if arg.starts_with('-') => return Some(Err(USAGE.to_string())),
@@ -217,7 +219,13 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
     }
     let result = match (command, names.as_slice()) {
         ("help", []) => {
-            println!("{}\n{USAGE}\n{}\n{}", crate::USAGE, crate::login::USAGE, crate::banks::USAGE);
+            println!(
+                "{}\n{USAGE}\n{}\n{}\n{}",
+                crate::USAGE,
+                cron::USAGE,
+                crate::login::USAGE,
+                crate::banks::USAGE
+            );
             Ok(())
         }
         ("new", [name]) => new(name),
@@ -225,6 +233,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
         ("list", [name]) => list_packages(name),
         ("install", [name, file]) => install(name, file.as_ref(), &access, with_rules),
         ("remove", [name, package]) => remove(name, package),
+        ("cron", args) => cron::command(args),
         ("sessions", [name]) => list_sessions(name),
         ("attach", [name]) => return Some(attach(name, None, watches)),
         ("attach", [name, session]) => return Some(attach(name, Some(session), watches)),
@@ -271,7 +280,7 @@ fn new(name: &str) -> Result<()> {
         mount.commit(&format!("cellsh new {name}"), true)?;
         write_draft(&unfinished, COMMON, COMMON_RULES)?;
         let common = RuleFile { name: COMMON.to_string(), program: None, text: COMMON_RULES.to_string() };
-        Accepted(vec![common]).save(&unfinished)?;
+        Accepted(vec![common]).save(&unfinished, &format!("cellsh new {name}"))?;
         fs::rename(&unfinished, &folder).map_err(at(&folder))
     };
     make().inspect_err(|_| {
@@ -283,23 +292,29 @@ fn new(name: &str) -> Result<()> {
     Ok(())
 }
 
-fn list() -> Result<()> {
+/// All cells, with their folders.
+pub fn all() -> Result<Vec<(String, PathBuf)>> {
     let cells = home()?.join("cells");
     let entries = match fs::read_dir(&cells) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            println!("There are no cells. Make one with: cellsh new NAME");
-            return Ok(());
-        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(at(&cells)(error)),
     };
     let mut names: Vec<String> =
         entries.flatten().filter_map(|entry| entry.file_name().into_string().ok()).collect();
     names.retain(|name| is_name(name));
     names.sort();
-    let width = names.iter().map(String::len).max().unwrap_or(0);
-    for name in names {
-        println!("{name:<width$}  {}", cells.join(&name).display());
+    Ok(names.into_iter().map(|name| (name.clone(), cells.join(name))).collect())
+}
+
+fn list() -> Result<()> {
+    let all = all()?;
+    if all.is_empty() {
+        println!("There are no cells. Make one with: cellsh new NAME");
+    }
+    let width = all.iter().map(|(name, _)| name.len()).max().unwrap_or(0);
+    for (name, folder) in all {
+        println!("{name:<width$}  {}", folder.display());
     }
     Ok(())
 }
@@ -362,6 +377,10 @@ fn detach(name: &str, wanted: &str) -> Result<()> {
 
 fn stop(name: &str, wanted: Option<&str>) -> Result<()> {
     let cell = existing(name)?;
+    // First, so nothing starts again.
+    if wanted.is_none() && cron::off(name, &cell, "cellsh stop")? {
+        println!("The schedule is off. To switch it on: cellsh cron apply {name}");
+    }
     let sessions = match wanted {
         Some(wanted) => vec![session(name, &cell, wanted)?],
         None => turn::sessions(&cell)?,
@@ -526,7 +545,7 @@ fn check_rules(name: &str, apply: bool) -> Result<()> {
     show_abilities(&rules);
     println!("The files are in {}", cell.join(membrane::DRAFTS).display());
     if apply {
-        drafts.save(&cell)?;
+        drafts.save(&cell, &format!("cellsh rules apply {name}"))?;
         println!("These rules count from now on.");
     } else if Accepted::load(&cell).ok().as_ref() == Some(&drafts) {
         println!("These rules count.");
@@ -584,7 +603,7 @@ fn suggest(cell: &Path, packages: &[Manifest], command: &str, text: &str, agreed
         }
     }
     accepted.0.sort_by(|a, b| a.name.cmp(&b.name));
-    accepted.save(cell)?;
+    accepted.save(cell, &format!("cellsh install, rules for {command}"))?;
     write_draft(cell, command, text)?;
     println!("The rules are in {}", place.display());
     Ok(())
@@ -608,7 +627,7 @@ fn remove(name: &str, package: &str) -> Result<()> {
     let count = accepted.0.len();
     accepted.0.retain(|file| file.program.as_ref().is_none_or(|program| program.owner != owner));
     if accepted.0.len() < count {
-        accepted.save(&folder)?;
+        accepted.save(&folder, &format!("cellsh remove {package}"))?;
     }
     cell.mount.commit(&format!("cellsh remove {package} {version}"), true)?;
     println!("Removed {package} {version}");

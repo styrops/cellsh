@@ -118,6 +118,16 @@ fn socket(cell: &Path, number: u32) -> Result<PathBuf> {
     Ok(sockets()?.join(format!("{name}-{number}")))
 }
 
+/// Whether a session with a server still runs.
+pub fn is_there(cell: &Path, number: u32) -> bool {
+    socket(cell, number).is_ok_and(|path| path.exists())
+}
+
+/// So this goes on when the terminal that started it is closed.
+pub fn go_to_background() -> Result<()> {
+    setsid().map(|_| ()).map_err(|error| format!("this cannot run in the background: {error}"))
+}
+
 /// Asks the server of a session something. `None` if it has none.
 fn ask(cell: &Path, number: u32, what: u8) -> Result<Option<String>> {
     let Ok(server) = UnixStream::connect(socket(cell, number)?) else { return Ok(None) };
@@ -169,7 +179,8 @@ pub fn terminal_name() -> Option<String> {
     Some(name.strip_prefix("/dev/").unwrap_or(&name).to_string())
 }
 
-fn size() -> (u16, u16) {
+/// Columns and rows of the terminal this runs in.
+pub fn size() -> (u16, u16) {
     match tcgetwinsize(stdin()) {
         Ok(size) if size.ws_col > 0 && size.ws_row > 0 => (size.ws_col, size.ws_row),
         _ => (80, 24),
