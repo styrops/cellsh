@@ -5,6 +5,7 @@ mod applied;
 mod banks;
 mod cells;
 mod cron;
+mod internet;
 mod log;
 mod login;
 mod membrane;
@@ -35,7 +36,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use cap::Cap;
 use cellsh_runtime::Runtime;
 use cellsh_shell::files::absolute;
-use cellsh_shell::{Answer, Host, Io, NoAnswer, NotStarted, Running, Shell, Start, Terminal};
+use cellsh_shell::{Answer, Host, Io, NoAnswer, NotStarted, Running, Shell, Start, Taken, Terminal};
 
 use banks::Access;
 use log::Log;
@@ -49,6 +50,7 @@ const USAGE: &str =
        cellsh new|list|install|remove|upgrade|rules|log|login|bank|help ...
        cellsh sessions|attach|detach|stop CELL ...
        cellsh cron ...
+       cellsh network ...
 options: --name NAME              call the session so, for `cellsh attach`
          --mount FILE.bank:/PATH  show a bank in the cell, read-only
          --mount FOLDER:/PATH     work in a git folder: each command that changes files is a commit
@@ -89,7 +91,7 @@ struct Machine {
     /// Only a cell that lasts has one.
     log: RefCell<Option<Log>>,
     /// The way out. Without it everything is stopped.
-    membrane: RefCell<Option<Membrane>>,
+    membrane: RefCell<Option<Rc<Membrane>>>,
 }
 
 /// A cell that other sessions may use too.
@@ -311,10 +313,21 @@ impl Host for Machine {
             return Err(NoAnswer::Stopped);
         }
         let interrupted = Rc::new(move || machine.upgrade().is_none_or(|machine| machine.interrupted()));
-        let membrane = self.membrane.borrow();
-        let Some(membrane) = &*membrane else { return Err(NoAnswer::Stopped) };
+        let membrane = self.membrane.borrow().clone().ok_or(NoAnswer::Stopped)?;
         let answer = membrane.send(program, head, body, interrupted)?;
         Ok(Box::new(Waiting { what: answer, machine: Weak::clone(&self.itself) }))
+    }
+
+    fn tell(&self, program: &str, place: &str, value: &[u8]) -> Result<(), NoAnswer> {
+        self.membrane.borrow().clone().ok_or(NoAnswer::Stopped)?.tell(program, place, value)
+    }
+
+    fn take(&self, program: &str, place: &str) -> Result<Box<dyn Taken>, NoAnswer> {
+        let machine = Weak::clone(&self.itself);
+        let interrupted = Rc::new(move || machine.upgrade().is_none_or(|machine| machine.interrupted()));
+        let membrane = self.membrane.borrow().clone().ok_or(NoAnswer::Stopped)?;
+        let taken = membrane.take(program, place, interrupted)?;
+        Ok(Box::new(Waiting { what: taken, machine: Weak::clone(&self.itself) }))
     }
 
     fn start(&self, _: &str, what: Start) -> Result<Box<dyn Running>, NotStarted> {
@@ -393,7 +406,7 @@ struct Waiting<T> {
     machine: Weak<Machine>,
 }
 
-impl Answer for Waiting<Box<dyn Answer>> {
+impl<T: Answer + ?Sized> Answer for Waiting<Box<T>> {
     fn head(&mut self) -> Option<&str> {
         self.machine.upgrade()?.wait_alone(|| self.what.head())
     }
@@ -404,6 +417,12 @@ impl Answer for Waiting<Box<dyn Answer>> {
 
     fn is_ready(&mut self) -> bool {
         self.what.is_ready()
+    }
+}
+
+impl Taken for Waiting<Box<dyn Taken>> {
+    fn answer(&mut self, status: u16, body: &[u8]) -> bool {
+        self.what.answer(status, body)
     }
 }
 
@@ -648,9 +667,12 @@ fn new_cell(setup: &Setup) -> Result<(Shell, Rc<Machine>), String> {
             session,
             _presence: cell.presence,
         }));
-        machine.membrane.replace(Some(Membrane::new(folder, cell.packages, number)));
+        machine.membrane.replace(Some(Rc::new(Membrane::new(folder, cell.packages, number))));
         machine.mounts.borrow_mut().push(cell.mount);
         cells::protect(&shell.files)?;
+        if let Some(hosts) = network::hosts(folder) {
+            shell.files.put("/etc/hosts", hosts.into_bytes())?;
+        }
         home = "/";
     } else if let Some(root) = &setup.root {
         if setup.access.publishers.is_empty() {

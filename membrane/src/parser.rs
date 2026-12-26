@@ -2,11 +2,11 @@
 //! that is skipped could be one that somebody relies on.
 
 use std::collections::HashMap;
-use std::rc::Rc;
+use std::sync::Arc;
 
 use crate::number::Number;
 use crate::pattern::{Common, Pattern, common};
-use crate::request::{Url, is_json, is_reserved, is_segment, is_token, read_host, read_start};
+use crate::request::{Scheme, Url, is_json, is_reserved, is_segment, is_token, read_host, read_start};
 use crate::rules::*;
 
 type Result<T> = std::result::Result<T, Wrong>;
@@ -18,9 +18,18 @@ const MAX_COUNT: usize = 10_000;
 const MAX_LIST: usize = 100_000;
 
 /// Words that begin a line of a rule, so no part of a path has such a name.
-const WORDS: [&str; 5] = ["at", "body", "header", "query", "when"];
+const WORDS: [&str; 6] = ["at", "body", "header", "query", "reply", "when"];
+
+/// The longest that an answer from another cell, or something that waits, may
+/// take in seconds.
+const LONGEST_ANSWER: u64 = 3600;
+const LONGEST_VALID: u64 = 30 * 24 * 3600;
+
+/// How long an answer may take if the rule does not say it.
+const USUAL_ANSWER: u64 = 30;
 
 /// A line, with the lines that are further in below it.
+#[derive(Clone)]
 struct Line<'a> {
     number: usize,
     text: &'a str,
@@ -193,6 +202,17 @@ impl<'a> Words<'a> {
         }
     }
 
+    /// A time in seconds, such as `20 seconds`.
+    fn time(&mut self, most: u64) -> Result<u64> {
+        let count = self.count(MAX_COUNT)? as u64;
+        let word = self.next();
+        match unit(word.strip_suffix('s').unwrap_or(word)).map(|unit| unit * count) {
+            Some(seconds) if (1..=most).contains(&seconds) => Ok(seconds),
+            Some(_) => self.wrong(format!("this is from 1 second to {}", written_time(most))),
+            None => self.wrong("write a time as: 20 seconds. It can also be minutes, hours or days"),
+        }
+    }
+
     fn end(&self) -> Result<()> {
         if self.rest.is_empty() {
             Ok(())
@@ -220,6 +240,8 @@ struct Names {
 struct Parser<'n> {
     names: &'n Names,
     never: bool,
+    /// Whether it is about what comes in, so a cell needs no `cell://`.
+    accept: bool,
 }
 
 impl Rules {
@@ -234,7 +256,29 @@ impl Rules {
                 .file(name, text, &mut shared)
                 .map_err(|Wrong(line, message)| format!("{name}.rules, line {line}: {message}"))?;
         }
+        rules.check_places()?;
         Ok(rules)
+    }
+
+    /// Rules for the same place differ only in who may do what there.
+    fn check_places(&self) -> std::result::Result<(), String> {
+        for (number, accept) in self.accepts.iter().enumerate() {
+            let same = |other: &&Accept| other.place == accept.place && other.is_state() == accept.is_state();
+            let differs = |other: &&Accept| {
+                (&other.rule.file, other.keep, &other.run, other.seconds, other.valid)
+                    != (&accept.rule.file, accept.keep, &accept.run, accept.seconds, accept.valid)
+            };
+            if let Some(other) = self.accepts[..number].iter().filter(same).find(differs) {
+                return Err(format!(
+                    "{}: /{} is used in {} too. There, only the cell, the method, the content and at most can \
+                     be different",
+                    accept.rule.place(),
+                    accept.place,
+                    other.rule.place()
+                ));
+            }
+        }
+        Ok(())
     }
 
     fn file(&mut self, file: &str, text: &str, shared: &mut Names) -> Result<()> {
@@ -272,7 +316,7 @@ impl Rules {
             if taken.contains(&name.as_str()) || names.types.contains_key(&name) {
                 return line.wrong(format!("{name} means something already"));
             }
-            let parser = Parser { names: &names, never: false };
+            let parser = Parser { names: &names, never: false, accept: false };
             let value = parser.value(line, &mut words, Place::Json)?;
             names.types.insert(name, value);
         }
@@ -296,17 +340,29 @@ impl Rules {
                     return line.wrong("an allow belongs in the file of a command, such as wget.rules");
                 }
                 "never" => {
-                    let never = Parser { names: &names, never: true }.rule(file, line, &self.readings)?;
+                    let never = Parser { names: &names, never: true, accept: false }.rule(
+                        file,
+                        line,
+                        &self.readings,
+                    )?;
                     self.nevers.push(never);
                 }
                 "allow" => {
-                    let allow = Parser { names: &names, never: false }.rule(file, line, &self.readings)?;
+                    let allow = Parser { names: &names, never: false, accept: false }.rule(
+                        file,
+                        line,
+                        &self.readings,
+                    )?;
                     self.allows.push(allow);
+                }
+                "accept" => {
+                    let parser = Parser { names: &names, never: false, accept: true };
+                    self.accepts.push(parser.accept(file, line, is_common)?);
                 }
                 word => {
                     return line.wrong(format!(
                         "a line cannot begin with {word:?}. It is site, type, {}",
-                        if is_common { "reading or never" } else { "or allow" }
+                        if is_common { "reading, never or accept" } else { "allow or accept" }
                     ));
                 }
             }
@@ -321,16 +377,19 @@ impl Rules {
 /// A site, and what comes after its address.
 fn address<'a>(words: &Words, text: &'a str) -> Result<(Site, &'a str)> {
     let wrong = |error| Wrong(words.line, error);
-    let (https, host, port, rest) = read_start(text).map_err(wrong)?;
+    let (scheme, host, port, rest) = read_start(text).map_err(wrong)?;
     let (wildcard, host) = host.strip_prefix("*.").map_or((false, host), |host| (true, host));
     let host = read_host(host).map_err(wrong)?;
     let is_number = host.starts_with('[') || host.parse::<std::net::Ipv4Addr>().is_ok();
+    if scheme == Scheme::Cell && (wildcard || is_number || host.contains('.')) {
+        return words.wrong("after cell:// is the name of one cell");
+    }
     if wildcard && (is_number || !host.contains('.')) {
         return words.wrong("*. goes before a name with a dot, as in *.example.com");
     }
     // Whoever writes one of these means it.
-    let local = is_number || host == "localhost";
-    Ok((Site { name: String::new(), https, host, wildcard, port, local, login: None }, rest))
+    let local = scheme != Scheme::Cell && (is_number || host == "localhost");
+    Ok((Site { name: String::new(), scheme, host, wildcard, port, local, login: None }, rest))
 }
 
 impl Site {
@@ -355,6 +414,9 @@ fn site(line: &Line, is_common: bool) -> Result<Site> {
     words.next();
     words.end()?;
     site.name = name;
+    if site.scheme == Scheme::Cell {
+        line.alone()?;
+    }
     for below in &line.below {
         below.alone()?;
         let mut words = Words::new(below);
@@ -370,7 +432,7 @@ fn site(line: &Line, is_common: bool) -> Result<Site> {
         }
         words.end()?;
     }
-    if site.login.is_some() && !site.https && !site.local {
+    if site.login.is_some() && site.scheme == Scheme::Http && !site.local {
         return line
             .wrong("with http, others can read the login. Use https, or `local` if the network is yours");
     }
@@ -381,7 +443,7 @@ fn reading(line: &Line, names: &Names) -> Result<Reading> {
     let mut words = Words::new(line);
     words.next();
     let name = words.name()?;
-    let parser = Parser { names, never: false };
+    let parser = Parser { names, never: false, accept: false };
     let value = parser.simple(&mut words, Place::Json)?;
     if !matches!(value, Value::Number(_) | Value::Choice(_) | Value::Bool(_)) {
         return line.wrong("a reading is a number, a choice or yes-or-no");
@@ -396,7 +458,7 @@ fn reading(line: &Line, names: &Names) -> Result<Reading> {
             let Some(host) = host.filter(|_| url.is_none()) else {
                 return below.wrong("a reading has one address, on one host");
             };
-            let start = crate::request::write_start(site.https, host, site.port);
+            let start = crate::request::write_start(site.scheme, host, site.port);
             url = Some(Url::parse(&format!("{start}{path}")).map_err(|error| Wrong(below.number, error))?);
         } else if words.takes("at most") {
             seconds = Some(words.count(24 * 3600)? as u64);
@@ -426,6 +488,8 @@ impl Parser<'_> {
         let first = words.next();
         let (site, path) = if first.contains("://") {
             address(words, first)?
+        } else if self.accept && !first.starts_with('/') {
+            (address(words, &format!("cell://{first}"))?.0, words.next())
         } else {
             let Some(site) = self.names.sites.get(first) else {
                 return words.wrong(format!(
@@ -471,7 +535,12 @@ impl Parser<'_> {
             headers: Vec::new(),
             content_types: Vec::new(),
             body: BodyRule::Empty,
+            reply: None,
         };
+        let is_cell = rule.site.scheme == Scheme::Cell;
+        if self.accept && !is_cell {
+            return line.wrong("only other cells can ask for something here");
+        }
         let mut seen: Vec<String> = Vec::new();
         for below in &line.below {
             let mut words = Words::new(below);
@@ -485,6 +554,16 @@ impl Parser<'_> {
             match first.as_str() {
                 "at" => self.limit(below, &mut words, &mut rule)?,
                 "when" => self.when(below, &mut words, &mut rule, readings)?,
+                "query" | "header" if is_cell => {
+                    return below.wrong("between cells there is only a body and a reply");
+                }
+                "reply" if !is_cell || self.never => {
+                    return below.wrong("a reply is only in an allow for another cell, and in an accept");
+                }
+                "reply" => {
+                    words.next();
+                    rule.reply = Some(self.value(below, &mut words, Place::Json)?);
+                }
                 "query" => {
                     words.next();
                     rule.query = if words.takes("anything") {
@@ -512,7 +591,7 @@ impl Parser<'_> {
                     });
                     let Some(part) = part else {
                         return below.wrong(format!(
-                            "{name:?} is not understood here. It is query, header, body, when, at most, or a part \
+                            "{name:?} is not understood here. It is query, header, body, reply, when, at most, or a part \
                              of the path in {{ }}"
                         ));
                     };
@@ -531,11 +610,26 @@ impl Parser<'_> {
                         .wrong(format!("say below what {{{name}}} may be, such as: {name} text up to 50"));
                 }
             }
+            if is_cell {
+                let add = |fields: &mut Vec<Field>, name: &str, value| {
+                    fields.push(Field { name: name.to_string(), optional: true, value });
+                };
+                if rule.methods == ["GET"] {
+                    if let Fields::These(fields) = &mut rule.query {
+                        add(fields, "follow", Value::Choice(vec![String::new()]));
+                    }
+                } else {
+                    add(&mut rule.headers, NUMBER, Value::Text { longest: Some(100), pattern: None });
+                }
+            }
             if !rule.headers.iter().any(|field| field.name == "accept") {
                 // Harmless, and most programs send it.
                 let value = Value::Text { longest: Some(200), pattern: None };
                 rule.headers.push(Field { name: "accept".to_string(), optional: true, value });
             }
+        }
+        if is_cell && matches!(rule.body, BodyRule::Form(_) | BodyRule::Plain(_)) {
+            return line.wrong("between cells, a body is JSON");
         }
         let fits = match &rule.body {
             BodyRule::Json(_) => rule.content_types.iter().all(|kind| is_json(kind)),
@@ -551,6 +645,94 @@ impl Parser<'_> {
             return line.wrong("GET and HEAD have no body");
         }
         Ok(rule)
+    }
+
+    /// What other cells may ask, and what becomes of it.
+    fn accept(&self, file: &str, line: &Line, is_common: bool) -> Result<Accept> {
+        let mut about = line.clone();
+        let own = |line: &Line| {
+            matches!(line.text.split(' ').next(), Some("answer" | "keep" | "run" | "valid" | "with"))
+        };
+        about.below.retain(|line| !own(line));
+        let rule = self.rule(file, &about, &[])?;
+        let place = match rule.path.as_slice() {
+            [Segment::Exactly(name)] if is_token(name) => name.clone(),
+            _ => return line.wrong("after the cell is one name, such as /setpoint"),
+        };
+        let is_get = rule.methods.iter().any(|method| method == "GET");
+        if is_get && rule.methods.len() > 1 {
+            return line.wrong("write a rule of its own for GET");
+        }
+        let (mut keep, mut run, mut with, mut seconds, mut valid) = (None, None, None, None, None);
+        for below in line.below.iter().filter(|line| own(line)) {
+            below.alone()?;
+            let mut words = Words::new(below);
+            let is_new = match words.next() {
+                "answer" if words.takes("within") => seconds.replace(words.time(LONGEST_ANSWER)?).is_none(),
+                "valid" if words.takes("for") => valid.replace(words.time(LONGEST_VALID)?).is_none(),
+                "keep" if words.takes("latest") => keep.replace(Keep::Latest).is_none(),
+                "keep" => {
+                    let count = words.count(MAX_COUNT)?;
+                    if count == 0 {
+                        return below.wrong("write it as: keep latest, or: keep 20");
+                    }
+                    keep.replace(Keep::Queue(count)).is_none()
+                }
+                "run" if !words.rest.is_empty() => {
+                    run.replace(std::mem::take(&mut words.rest).to_string()).is_none()
+                }
+                "with" => {
+                    let mut names = vec![words.name()?];
+                    while words.takes("and") {
+                        names.push(words.name()?);
+                    }
+                    with.replace(names).is_none()
+                }
+                _ => {
+                    return below.wrong(
+                        "write it as: run COMMAND, with PROGRAM, keep latest, keep 20, valid for 60 seconds or \
+                         answer within 20 seconds",
+                    );
+                }
+            };
+            words.end()?;
+            if !is_new {
+                return below.wrong("this is there twice");
+            }
+        }
+        if with.is_some() && run.is_none() {
+            return line.wrong("with says which programs in a run may send requests, but there is no run");
+        }
+        let run = run.map(|line| Run { line, with: with.unwrap_or_default() });
+        // A program only gets what its own rules speak of.
+        if run.is_some() != is_common {
+            return line.wrong(if is_common {
+                "without a run, this belongs in the file of the program that it is for"
+            } else {
+                "a run is not for one program, so this belongs in common.rules"
+            });
+        }
+        let (keep, is_kept) = (keep.unwrap_or(Keep::Nothing), keep.is_some());
+        if is_get && is_kept {
+            return line.wrong("nothing is kept of a GET");
+        }
+        if is_kept && (seconds.is_some() && run.is_none() || rule.reply.is_some()) {
+            return line
+                .wrong("what is kept is answered when it is in, so there is no reply and no time for it");
+        }
+        if matches!(keep, Keep::Queue(_)) && valid.is_none() {
+            return line.wrong(
+                "old messages can be dangerous. Say how long they count, such as: valid for 60 seconds",
+            );
+        }
+        let is_state = is_get && run.is_none();
+        if is_state && (seconds.is_some() || rule.reply.is_none()) {
+            return line.wrong("a GET without a run needs a reply, and is answered at once");
+        }
+        if !is_state && !is_kept && valid.is_some() {
+            return line.wrong("this is not kept, so it cannot become too old. Did you mean: answer within?");
+        }
+        Ok(Accept { rule, place, keep, run, seconds: seconds.unwrap_or(USUAL_ANSWER), valid })
     }
 
     fn path(&self, words: &Words, text: &str) -> Result<Vec<Segment>> {
@@ -750,7 +932,7 @@ impl Parser<'_> {
                 words.takes("characters");
                 let pattern = if words.takes("like") {
                     let text = std::mem::take(&mut words.rest);
-                    Some(Pattern::new(text).map(Rc::new).map_err(|error| Wrong(words.line, error))?)
+                    Some(Pattern::new(text).map(Arc::new).map_err(|error| Wrong(words.line, error))?)
                 } else {
                     None
                 };

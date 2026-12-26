@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use cellsh_runtime::{Compiled, Error, Runtime};
 use cellsh_shell::files::Files;
-use cellsh_shell::{Answer, Io, NoAnswer, NotStarted, Running, Start, Terminal};
+use cellsh_shell::{Answer, Io, NoAnswer, NotStarted, Running, Start, Taken, Terminal};
 
 #[derive(Default, Clone)]
 struct Recorder(Rc<RefCell<Vec<u8>>>, Files);
@@ -58,6 +58,16 @@ impl Io for Recorder {
         (false, other())
     }
 
+    fn tell(&self, place: &str, value: &[u8]) -> Result<(), NoAnswer> {
+        self.0.borrow_mut().extend([place.as_bytes(), value].concat());
+        Ok(())
+    }
+
+    fn take(&self, place: &str) -> Result<Box<dyn Taken>, NoAnswer> {
+        self.0.borrow_mut().extend(place.as_bytes());
+        Ok(Box::new(Endless))
+    }
+
     fn send(&self, head: &str, body: &[u8]) -> Result<Box<dyn Answer>, NoAnswer> {
         self.0.borrow_mut().extend([head.as_bytes(), body].concat());
         Ok(Box::new(Endless))
@@ -66,6 +76,12 @@ impl Io for Recorder {
 
 /// An answer without an end.
 struct Endless;
+
+impl Taken for Endless {
+    fn answer(&mut self, _: u16, _: &[u8]) -> bool {
+        true
+    }
+}
 
 impl Answer for Endless {
     fn head(&mut self) -> Option<&str> {
@@ -418,4 +434,48 @@ fn a_program_is_compiled_only_once() {
     // What is not a program is not kept.
     assert!(runtime().compile(b"\0asm").is_err());
     assert_eq!(files().len(), 2);
+}
+
+/// The same with the functions for what other cells ask.
+fn mailbox(instructions: &str) -> (Result<i32, Error>, usize) {
+    run_text(&format!(
+        r#"(module
+            (import "cellsh" "box_tell" (func $tell (param i32 i32 i32 i32) (result i32)))
+            (import "cellsh" "box_take" (func $take (param i32 i32 i32) (result i32)))
+            (import "cellsh" "box_answer" (func $answer (param i32 i32 i32 i32) (result i32)))
+            {WRITE}
+            (data (i32.const 0) "speed")
+            (data (i32.const 32) "\ff")
+            (func (export "_start") (local $i i32) (call $exit {instructions})))"#
+    ))
+}
+
+#[test]
+fn boxes_stay_within_memory() {
+    let name = "(i32.const 0) (i32.const 5)";
+    assert_eq!(mailbox(&format!("(call $tell {name} (i32.const 0) (i32.const 3))")), (Ok(0), 8));
+    assert_eq!(mailbox(&format!("(call $take {name} (i32.const 64))")), (Ok(0), 5));
+    // Nothing is told or taken if any of it is wrong.
+    for (call, error) in [
+        ("(call $tell (i32.const 65530) (i32.const 17) (i32.const 0) (i32.const 3))", 21),
+        ("(call $tell (i32.const 0) (i32.const 5) (i32.const -1) (i32.const -1))", 21),
+        ("(call $tell (i32.const 32) (i32.const 1) (i32.const 0) (i32.const 3))", 3),
+        ("(call $take (i32.const -1) (i32.const -1) (i32.const 64))", 21),
+        ("(call $take (i32.const 32) (i32.const 1) (i32.const 64))", 3),
+        ("(call $take (i32.const 0) (i32.const 5) (i32.const 65533))", 21),
+        // Numbers that are something else, or nothing.
+        ("(call $answer (i32.const 1) (i32.const 200) (i32.const 0) (i32.const 0))", 8),
+        ("(call $answer (i32.const 77) (i32.const 200) (i32.const 0) (i32.const 0))", 8),
+    ] {
+        assert_eq!(mailbox(call), (Ok(error), 0), "{call}");
+    }
+    let taken = format!("(drop (call $take {name} (i32.const 64)))");
+    for (rest, error) in [
+        ("(i32.const 200) (i32.const 0) (i32.const 3)", 0),
+        ("(i32.const 65736) (i32.const 0) (i32.const 3)", 3),
+        ("(i32.const 200) (i32.const 65530) (i32.const 17)", 21),
+    ] {
+        let call = format!("{taken} (call $answer (i32.load (i32.const 64)) {rest})");
+        assert_eq!(mailbox(&call).0, Ok(error), "{rest}");
+    }
 }

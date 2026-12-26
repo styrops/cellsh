@@ -22,6 +22,7 @@ use crate::applied;
 use crate::banks::{now, plain};
 use crate::cells::{self, existing};
 use crate::membrane::{Log, fields, milliseconds, number, read, text, text_of};
+use crate::network;
 use crate::repository::{Files, Result};
 use crate::schedule::{Job, parse};
 use crate::session;
@@ -282,6 +283,8 @@ fn start() -> Result<()> {
         .args(["cron", "run", "--background"])
         // It does not belong to the program that planned something.
         .env_remove(DEPTH)
+        .env_remove(network::WITH)
+        .env_remove(network::CHAIN)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -443,6 +446,10 @@ pub fn for_program(name: &str, words: &[String]) -> Result<()> {
             }
             Ok(())
         }
+        // The job would have more rights than what plans it.
+        ["add", ..] if network::only_with().is_some() => {
+            Err("another cell led to this, so it cannot plan jobs".to_string())
+        }
         ["add", when, command] => add(name, &cell, when, command),
         ["drop", job] => drop_job(name, &cell, job, 0),
         _ => Err("a program can only list, add and drop jobs".to_string()),
@@ -557,7 +564,8 @@ fn now_command(name: &str, job: &str) -> Result<()> {
     Ok(())
 }
 
-fn service() -> Result<()> {
+/// Writes a file for systemd that keeps a command of cellsh running.
+pub fn print_service(about: &str, command: &str) -> Result<()> {
     let program = std::env::current_exe().map_err(|error| error.to_string())?.display().to_string();
     let data = cells::home()?;
     let data = data.parent().unwrap_or(&data).display().to_string();
@@ -568,11 +576,11 @@ fn service() -> Result<()> {
     }
     println!(
         "[Unit]
-Description=Schedules of cellsh
+Description={about}
 
 [Service]
 Environment=\"XDG_DATA_HOME={data}\"
-ExecStart=\"{program}\" cron run
+ExecStart=\"{program}\" {command}
 Restart=always
 # What runs goes on when this starts again.
 KillMode=process
@@ -607,7 +615,7 @@ pub fn command(args: &[&str]) -> Result<()> {
             lock.lock().map_err(|error| error.to_string())?;
             run(true)
         }
-        ["service"] => service(),
+        ["service"] => print_service("Schedules of cellsh", "cron run"),
         _ => Err(format!("usage:\n{USAGE}")),
     }
 }

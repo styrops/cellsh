@@ -25,6 +25,10 @@ pub trait Io {
     /// Sends a request to the world outside, if it is allowed. The first line
     /// of the head is the method and the address, the others are headers.
     fn send(&self, head: &str, body: &[u8]) -> Result<Box<dyn Answer>, NoAnswer>;
+    /// Keeps what the program says of a state, for other cells that ask.
+    fn tell(&self, place: &str, value: &[u8]) -> Result<(), NoAnswer>;
+    /// Waits for something from another cell, which the program then answers.
+    fn take(&self, place: &str) -> Result<Box<dyn Taken>, NoAnswer>;
     /// Starts something else in the same cell.
     fn start(&self, what: Start) -> Result<Box<dyn Running>, NotStarted>;
     /// Waits for a key, if those count, or until the other thing is there.
@@ -41,6 +45,15 @@ pub trait Answer {
     fn read(&mut self, buffer: &mut [u8]) -> Option<usize>;
     /// Whether there is something new, so that nothing has to wait.
     fn is_ready(&mut self) -> bool;
+}
+
+/// Something from another cell. The first line of its head is the name of that
+/// cell. If it is dropped without an answer, the other one learns that it is not
+/// known how it went.
+pub trait Taken: Answer {
+    /// Tells how it went, with a status as in HTTP and JSON or nothing. False
+    /// if that cannot be sent.
+    fn answer(&mut self, status: u16, body: &[u8]) -> bool;
 }
 
 pub enum Start<'a> {
@@ -112,6 +125,10 @@ pub trait Host {
     fn catch_up(&self);
     /// Sends a request for the program at this path. See [`Io::send`].
     fn send(&self, program: &str, head: &str, body: &[u8]) -> Result<Box<dyn Answer>, NoAnswer>;
+    /// See [`Io::tell`].
+    fn tell(&self, program: &str, place: &str, value: &[u8]) -> Result<(), NoAnswer>;
+    /// See [`Io::take`].
+    fn take(&self, program: &str, place: &str) -> Result<Box<dyn Taken>, NoAnswer>;
     /// See [`Io::start`].
     fn start(&self, program: &str, what: Start) -> Result<Box<dyn Running>, NotStarted>;
     /// See [`Io::wait`]. Keys only count if they are for this program.

@@ -37,6 +37,8 @@ cellsh gives it. It can still spoil files in the cell, and use what the rules al
 | C4 | Programs by others are signed, and are checked each time a cell starts | Built |
 | C5 | A program cannot use more memory or computing than it is allowed | Built |
 | C6 | A program cannot control the terminal of the person who watches | Built for sessions, not for `-c` or a cell that is not kept |
+| C7 | Another cell can only ask for what a rule accepts from it, and what it starts has fewer rights than a person | Built |
+| C8 | What cells say to each other is encrypted, and each knows which cell the other one is | Built, for cells on one computer |
 
 ## Safe for equipment
 
@@ -51,6 +53,7 @@ cellsh does not replace emergency stops or certified safety functions.
 | E5 | Invariants can be about several requests after each other | Not built |
 | E6 | A person can be asked before a certain request is sent | Not built |
 | E7 | Everything in a cell can be stopped at once | Built. It does not bring the equipment to a safe state |
+| E8 | Whoever sends a command to another cell learns whether it was done, was not done, or that nobody knows | Built |
 
 ## Usable
 

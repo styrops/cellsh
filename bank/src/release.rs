@@ -16,13 +16,11 @@ use std::rc::Rc;
 
 use age::scrypt::{Identity, Recipient};
 use age::secrecy::SecretString;
-use k256::ecdsa::signature::hazmat::{PrehashSigner, PrehashVerifier};
-use k256::ecdsa::{Signature, SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use sha3::Sha3_256;
 
 use crate::git::{Id, MAX_FILES, Objects, id_from_hex, read_bundle};
+use crate::key::{Key, id, is_signed};
 use crate::okb::{self, Registry};
 use crate::{Files, Invalid, Result, from_hex, hex, invalid, tar};
 
@@ -258,11 +256,6 @@ fn signing_digest(manifest_digest: &[u8]) -> Vec<u8> {
     Sha256::new().chain_update(DOMAIN).chain_update(manifest_digest).finalize().to_vec()
 }
 
-/// The ID of a public key in its uncompressed form.
-fn publisher_id(public_key: &[u8]) -> String {
-    hex(&Sha3_256::digest(hex(public_key)))
-}
-
 fn check_signature(data: &[u8], publisher: &str, manifest_digest: &[u8]) -> Result<()> {
     let signatures: Signatures = json(data, "signature")?;
     // The reader of JSON also takes a list for an object.
@@ -278,38 +271,11 @@ fn check_signature(data: &[u8], publisher: &str, manifest_digest: &[u8]) -> Resu
     {
         return invalid("the signature is not one by the publisher");
     }
-    let key = from_hex(&entry.public_key).filter(|key| key.len() == 65 && key[0] == 4);
-    let Some(key) = key.filter(|key| publisher_id(key) == publisher) else {
-        return invalid("the key does not belong to the publisher");
-    };
-    let signature = from_hex(&entry.signature).and_then(|bytes| Signature::from_slice(&bytes).ok());
-    let low = signature.filter(|signature| signature.normalize_s() == *signature);
-    let verified = VerifyingKey::from_sec1_bytes(&key).ok().zip(low).is_some_and(|(key, signature)| {
-        key.verify_prehash(&signing_digest(manifest_digest), &signature).is_ok()
-    });
+    let key = from_hex(&entry.public_key).filter(|key| id(key) == publisher);
+    let Some(key) = key else { return invalid("the key does not belong to the publisher") };
+    let signature = from_hex(&entry.signature).unwrap_or_default();
+    let verified = is_signed(&key, &signing_digest(manifest_digest), &signature);
     if verified { Ok(()) } else { invalid("the signature is wrong") }
-}
-
-/// The private key of a publisher.
-pub struct Key(SigningKey);
-
-impl Key {
-    /// Reads 32 bytes written as 64 hexadecimal digits.
-    pub fn parse(text: &str) -> Result<Self> {
-        let key = from_hex(text.trim()).filter(|bytes| bytes.len() == 32);
-        match key.and_then(|bytes| SigningKey::from_slice(&bytes).ok()) {
-            Some(key) => Ok(Key(key)),
-            None => invalid("a key is 64 hexadecimal digits"),
-        }
-    }
-
-    fn public(&self) -> Vec<u8> {
-        self.0.verifying_key().to_sec1_point(false).as_bytes().to_vec()
-    }
-
-    pub fn publisher_id(&self) -> String {
-        publisher_id(&self.public())
-    }
 }
 
 /// What to release.
@@ -365,22 +331,21 @@ pub fn make(draft: &Draft, key: &Key) -> Result<(Release, Vec<u8>)> {
             source_commit: hex(draft.source_commit),
             created_at: date(draft.time),
         },
-        publisher_id: key.publisher_id(),
+        publisher_id: key.id(),
         bundle: Bundle { size: bundle.len(), sha256: hex(&Sha256::digest(&bundle)) },
         files: inventory(&files),
     };
     let manifest = canonical(&manifest);
     let digest = signing_digest(&Sha256::digest(&manifest));
-    let signature: Signature =
-        key.0.sign_prehash(&digest).map_err(|error| Invalid(format!("cannot sign: {error}")))?;
+    let signature = key.sign(&digest)?;
     let signatures = canonical(&Signatures {
         format: SIGNATURES_FORMAT.to_string(),
         entries: vec![Entry {
             role: "publisher".to_string(),
-            publisher_id: key.publisher_id(),
+            publisher_id: key.id(),
             algorithm: "ES256K".to_string(),
             public_key: hex(&key.public()),
-            signature: hex(&signature.normalize_s().to_bytes()),
+            signature: hex(&signature),
         }],
     });
     let mut data = MAGIC.to_vec();

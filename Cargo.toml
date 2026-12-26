@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["shell", "runtime", "bank", "membrane", "cli"]
+members = ["shell", "runtime", "bank", "membrane", "network", "cli"]
 # Programs are built for WebAssembly on their own, see the Makefile.
 exclude = ["programs"]
 

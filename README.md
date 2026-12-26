@@ -25,6 +25,7 @@ A request with 95 is stopped, whatever the script that sent it looks like:
 - **Every program is WebAssembly.** No Linux program runs in a cell.
 - **Everything is written down.** Each command is logged, and each one that changes files is
   a commit in git.
+- **Cells can talk to each other**, encrypted, and only about what both sides allow.
 - **Sessions like in tmux.** Leave an agent working, come back later, or watch it live.
 
 **This is a first version.** Nobody outside the project has reviewed how safe it is. Do not
@@ -57,6 +58,7 @@ has it step by step.
 - [Writing rules](docs/RULES.md): the rule language step by step, and invariants
 - [The membrane](docs/MEMBRANE.md): every detail of the rules and what they mean
 - [Writing programs](docs/PROGRAMS.md): your own programs, from a template
+- [Networks](docs/NETWORKS.md): cells that ask each other for things
 - [Schedules](docs/SCHEDULES.md): run commands at certain times
 - [Requirements](docs/REQUIREMENTS.md): what cellsh must do, and how far it has come
 - [Reference](docs/REFERENCE.md): everything in detail

@@ -22,7 +22,7 @@ in both and compare.
 A program is a WebAssembly file. WebAssembly code cannot touch anything by itself. It can only
 call functions that it is given, and cellsh gives it few: read and write files in the cell,
 read what is typed, write to the screen, get random numbers, ask what time it is, run a command in
-the same cell, and ask for an HTTP request. A program that wants anything else does not start. Each
+the same cell, ask for an HTTP request, and answer what other cells ask. A program that wants anything else does not start. Each
 program also has a limit on memory and on how much it may compute.
 
 This means that a program does not have to be trusted. The worst it can do is to spoil the
@@ -65,6 +65,7 @@ A cell is an ordinary folder on your computer:
       applied-git/ their history
       membrane/    the rules as cellsh reads them, the log of requests, and counters
       cron/        how the jobs of the schedule went
+      network/     the keys of the cell, and what waits in its boxes
 
 ## Sessions
 
@@ -77,6 +78,19 @@ Sessions in a cell take turns with the files. One that has the turn first takes 
 others changed. Before it gives the turn away, it saves what it changed itself. So there is one
 history, and each commit has the changes of one session. A session that waits for a key or an
 answer needs no turn, so it does not hold up the others.
+
+## Cells that talk to each other
+
+Cells in a [network](NETWORKS.md) can ask each other for things. The membranes of both decide:
+
+1. The program in the first cell asks for `cell://pump/temperature`, as it would ask for a web page.
+2. The membrane there finds an `allow`, writes the log and sends it, encrypted.
+3. A process in the background answers for `pump`. It knows from the keys which cell asks, finds an `accept`, and
+   writes the log of `pump`.
+4. It gives the last value, starts a command, or hands it to a program that waits for it.
+5. The answer is checked against the `accept`, and once more against the `allow` when it arrives.
+
+There is no central server. The list of members is signed by whoever made the network, and says only who is who.
 
 ## What you have to trust
 
@@ -97,6 +111,7 @@ cellsh protects against what runs **in** a cell. That depends on:
 | `runtime`  | Runs WebAssembly programs with Wasmtime                                   |
 | `membrane` | The rules, the check and the decision. Knows no network, files or clock   |
 | `bank`     | Banks and git objects. Knows nothing of the machine either                |
+| `network`  | Keys, the list of members and encrypted connections, for cells that talk  |
 | `cli`      | The `cellsh` command: cells, sessions, the network and the screen         |
 | `programs` | The programs, built for WebAssembly                                       |
 | `root`     | Makes a bank with the programs, to start a cell from                      |
@@ -111,5 +126,6 @@ None of this is built yet:
 
 - a way for agents outside to use a cell, through MCP
 - rules that depend on a measured value, such as the vibration of a machine
+- networks of cells on several computers
 - finding services and equipment by name in a local network, with Eclipse Arrowhead
 - small computers next to the equipment

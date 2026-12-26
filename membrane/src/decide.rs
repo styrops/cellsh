@@ -75,6 +75,34 @@ pub fn decide<'a>(
     }
 }
 
+/// Decides whether something from another cell comes in, which is the host of
+/// the request.
+pub fn receive<'a>(
+    rules: &'a Rules,
+    request: &Request,
+    counters: &Counters,
+    now: u64,
+) -> Result<&'a Accept, String> {
+    let readings = BTreeMap::new();
+    let mut reason = (0, "no rule accepts this".to_string());
+    for accept in &rules.accepts {
+        match allows(&accept.rule, rules, request, &readings, counters, now) {
+            Ok(()) => {
+                let broken = rules.nevers.iter().find(|never| breaks(never, rules, request, &readings, now));
+                return match broken {
+                    Some(never) => Err(format!("a promise says never ({})", never.place())),
+                    None => Ok(accept),
+                };
+            }
+            Err((step, why)) if step > reason.0 => {
+                reason = (step, format!("{why} ({})", accept.rule.place()));
+            }
+            Err(_) => {}
+        }
+    }
+    Err(reason.1)
+}
+
 fn current<'a>(
     rules: &Rules,
     readings: &'a BTreeMap<String, Measured>,

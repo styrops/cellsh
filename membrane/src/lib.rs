@@ -12,9 +12,9 @@ mod request;
 mod rules;
 
 pub use check::{Problem, abilities, check};
-pub use decide::{Counters, Decision, Measured, breaks, decide};
+pub use decide::{Counters, Decision, Measured, breaks, decide, receive};
 pub use json::Json;
 pub use number::Number;
 pub use request::header_name;
-pub use request::{Body, Request, Url};
-pub use rules::{COMMON, Limit, Reading, Rule, Rules, Site};
+pub use request::{Body, Request, Scheme, Url};
+pub use rules::{Accept, COMMON, Keep, Limit, NUMBER, Reading, Rule, Rules, Run, Site};

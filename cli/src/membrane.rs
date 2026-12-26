@@ -12,16 +12,20 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cellsh_bank::{Manifest, date, hex};
-use cellsh_membrane::{COMMON, Counters, Decision, Json, Request, Rules, Site, check, decide};
-use cellsh_shell::{Answer, NoAnswer};
+use cellsh_membrane::{
+    Body, COMMON, Counters, Decision, Json, NUMBER, Request, Rule, Rules, Scheme, Site, check, decide,
+};
+use cellsh_shell::{Answer, NoAnswer, Taken};
 use sha2::{Digest, Sha256};
 
 use crate::applied;
+use crate::internet::{self, Head, Part, Reply};
 use crate::login::{Cover, Login};
-use crate::network::{self, Head, Part, Reply};
+use crate::network::{self, Ask, Chains, Directory};
 use crate::repository::{Result, replace};
 
 /// The folders and files of a cell that belong to this.
@@ -216,13 +220,71 @@ impl Log {
     }
 }
 
+/// The rules that count now, since a person may just have changed them. They
+/// are only checked again if they are others.
+pub struct Current {
+    cell: PathBuf,
+    known: Mutex<Option<(Accepted, Arc<Rules>)>>,
+}
+
+impl Current {
+    pub fn new(cell: &Path) -> Self {
+        Current { cell: cell.to_path_buf(), known: Mutex::default() }
+    }
+
+    pub fn rules(&self) -> Result<(Accepted, Arc<Rules>)> {
+        let accepted = Accepted::load(&self.cell)?;
+        let mut last = self.known.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((known, rules)) = &*last
+            && *known == accepted
+        {
+            return Ok((accepted, Arc::clone(rules)));
+        }
+        let rules = Arc::new(accepted.rules()?);
+        *last = Some((accepted.clone(), Arc::clone(&rules)));
+        Ok((accepted, rules))
+    }
+}
+
+pub fn log_folder(cell: &Path) -> PathBuf {
+    cell.join(FOLDER).join(LOG)
+}
+
+/// The start of what is in the log of a request, by a program or a cell.
+pub fn entry(now: u64, id: &str, what: &str, who: &str, line: &str, request: Option<&Request>) -> Json {
+    let mut entry = fields([
+        ("time", text(date(now / 1000))),
+        ("id", text(id)),
+        ("what", text(what)),
+        ("program", text(who)),
+        ("request", text(line)),
+    ]);
+    if let (Json::Fields(entry), Some(request)) = (&mut entry, request) {
+        let headers = request.headers.iter().map(|(name, value)| (name.clone(), text(value)));
+        entry.push(("headers".to_string(), Json::Fields(headers.collect())));
+        let body = request.body();
+        if !body.is_empty() {
+            let sum = hex(&Sha256::digest(body.as_bytes()));
+            entry.push(("size".to_string(), number(body.len() as u64)));
+            entry.push(("sha256".to_string(), text(sum)));
+            if body.len() <= MAX_IN_LOG {
+                entry.push(("body".to_string(), text(body)));
+            }
+        }
+    }
+    entry
+}
+
 pub struct Membrane {
     cell: PathBuf,
     /// The packages in the cell, which stay as they are while it is open.
     packages: Vec<Manifest>,
     log: Rc<Log>,
-    /// The last rules, so they are not checked again for each request.
-    known: RefCell<Option<(Accepted, Rc<Rules>)>>,
+    rules: Current,
+    /// The other cells in the network.
+    directory: Arc<Directory>,
+    /// Which of them led to what happens in this session.
+    chains: Rc<Chains>,
     /// Tells the requests of this session apart.
     count: RefCell<u64>,
     session: u32,
@@ -233,24 +295,13 @@ impl Membrane {
         Membrane {
             cell: cell.to_path_buf(),
             packages,
-            log: Rc::new(Log { folder: cell.join(FOLDER).join(LOG) }),
-            known: RefCell::default(),
+            log: Rc::new(Log { folder: log_folder(cell) }),
+            rules: Current::new(cell),
+            directory: Arc::new(Directory::new(cell)),
+            chains: Rc::default(),
             count: RefCell::default(),
             session,
         }
-    }
-
-    /// The rules as they are now, since a person may just have changed them.
-    fn rules(&self) -> Result<(Accepted, Rc<Rules>)> {
-        let accepted = Accepted::load(&self.cell)?;
-        if let Some((known, rules)) = &*self.known.borrow()
-            && *known == accepted
-        {
-            return Ok((accepted, Rc::clone(rules)));
-        }
-        let rules = Rc::new(accepted.rules()?);
-        self.known.replace(Some((accepted.clone(), Rc::clone(&rules))));
-        Ok((accepted, rules))
     }
 
     /// The name under which the rules for a program are. The reason if it has
@@ -291,8 +342,13 @@ impl Membrane {
 
     /// Whether the request may be sent. The error is the reason.
     fn decide(&self, path: &str, request: &Request, now: u64) -> Result<Way> {
-        let (accepted, rules) = self.rules()?;
+        let (accepted, rules) = self.rules.rules()?;
         let command = self.command(&accepted, path)?;
+        if let Some(with) = network::only_with()
+            && !with.contains(&command)
+        {
+            return Err(format!("another cell led to this, and its rule has no: with {command}"));
+        }
         let mut counters = self.counters()?;
         match decide(&rules, &command, request, &BTreeMap::new(), &counters, now) {
             Decision::Stopped(reason) => Err(reason),
@@ -313,7 +369,7 @@ impl Membrane {
     }
 
     pub fn send(
-        &self,
+        self: &Rc<Self>,
         path: &str,
         head: &str,
         body: &[u8],
@@ -325,26 +381,9 @@ impl Membrane {
         let entry = |what: &str, request: Option<&Request>| {
             // A request without a clear meaning is not shown as if it had one.
             let line = request.map_or_else(|| first_line(head), Request::to_string);
-            let mut entry = fields([
-                ("time", text(date(now / 1000))),
-                ("id", text(&id)),
-                ("session", number(self.session.into())),
-                ("what", text(what)),
-                ("program", text(path)),
-                ("request", text(line)),
-            ]);
-            if let (Json::Fields(entry), Some(request)) = (&mut entry, request) {
-                let headers = request.headers.iter().map(|(name, value)| (name.clone(), text(value)));
-                entry.push(("headers".to_string(), Json::Fields(headers.collect())));
-                let body = request.body();
-                if !body.is_empty() {
-                    let sum = hex(&Sha256::digest(body.as_bytes()));
-                    entry.push(("size".to_string(), number(body.len() as u64)));
-                    entry.push(("sha256".to_string(), text(sum)));
-                    if body.len() <= MAX_IN_LOG {
-                        entry.push(("body".to_string(), text(body)));
-                    }
-                }
+            let mut entry = entry(now, &id, what, path, &line, request);
+            if let Json::Fields(entry) = &mut entry {
+                entry.push(("session".to_string(), number(self.session.into())));
             }
             entry
         };
@@ -379,11 +418,124 @@ impl Membrane {
         }
         let end = End { log: Rc::clone(&self.log), id };
         let cover = way.login.as_ref().map(Login::cover).unwrap_or_default();
-        match network::send(request, way.local, way.login) {
-            Ok(reply) => Ok(Box::new(Incoming::new(reply, cover, end, interrupted))),
+        let (sent, asked) = match request.url.scheme {
+            Scheme::Cell => {
+                let asked =
+                    Asked { membrane: Rc::clone(self), path: path.to_string(), request, gaps: 0, why: None };
+                (
+                    network::send(&self.directory, &asked.request.url.host, self.ask(&asked.request)),
+                    Some(asked),
+                )
+            }
+            _ => (internet::send(request, way.local, way.login), None),
+        };
+        match sent {
+            Ok(reply) => Ok(Box::new(Incoming::new(reply, cover, end, interrupted, asked))),
             Err(error) => {
                 end.write(vec![("error", text(error))]);
                 Err(NoAnswer::Stopped)
+            }
+        }
+    }
+
+    fn ask(&self, request: &Request) -> Ask {
+        let number = request.headers.iter().find(|(name, _)| name == NUMBER).map(|(_, value)| value.clone());
+        Ask {
+            method: request.method.clone(),
+            place: request.url.path.join("/"),
+            follow: !request.url.query.is_empty(),
+            after: 0,
+            number,
+            chain: self.chains.all(),
+            body: match &request.body {
+                Body::Json(body) => Some(body.clone()),
+                _ => None,
+            },
+        }
+    }
+
+    /// The name of the rules for a program, for what it does with other cells.
+    fn own_rules(&self, path: &str) -> Result<String> {
+        self.command(&self.rules.rules()?.0, path)
+    }
+
+    fn cell_name(&self) -> String {
+        self.cell.file_name().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    /// Keeps what a program says, for other cells that ask.
+    pub fn tell(&self, path: &str, place: &str, value: &[u8]) -> std::result::Result<(), NoAnswer> {
+        let value = std::str::from_utf8(value).ok().and_then(|value| Json::parse(value).ok());
+        let value = value.ok_or(NoAnswer::Unclear)?;
+        let told =
+            self.own_rules(path).and_then(|name| network::tell(&self.cell_name(), &name, place, value));
+        told.map_err(|reason| self.refuse(path, &format!("tell /{place}"), reason))
+    }
+
+    /// Waits for something from another cell.
+    pub fn take(
+        &self,
+        path: &str,
+        place: &str,
+        interrupted: Rc<dyn Fn() -> bool>,
+    ) -> std::result::Result<Box<dyn Taken>, NoAnswer> {
+        let taken = self
+            .own_rules(path)
+            .and_then(|name| network::take(&self.cell_name(), &name, place, &self.chains, interrupted));
+        taken.map_err(|reason| self.refuse(path, &format!("take /{place}"), reason))
+    }
+
+    /// The reason is for the person, and not for those in the cell.
+    fn refuse(&self, path: &str, what: &str, reason: String) -> NoAnswer {
+        let now = milliseconds();
+        *self.count.borrow_mut() += 1;
+        let id = format!("{now}-{}-{}", self.session, self.count.borrow());
+        let mut entry = entry(now, &id, "stopped", path, what, None);
+        if let Json::Fields(entry) = &mut entry {
+            entry.push(("reason".to_string(), text(reason)));
+        }
+        tell(self.log.add(now, &entry));
+        NoAnswer::Stopped
+    }
+}
+
+/// What was asked of another cell. The rules also decide what comes back.
+struct Asked {
+    membrane: Rc<Membrane>,
+    path: String,
+    request: Request,
+    /// How many records were left out, and why the last one.
+    gaps: u64,
+    why: Option<String>,
+}
+
+impl Asked {
+    /// A record as the program gets it. An error if the rules or the network
+    /// changed, so nothing more comes.
+    fn record(&mut self, data: Vec<u8>) -> Result<Vec<u8>> {
+        let to = &self.request.url.host;
+        if self.membrane.directory.view()?.list.named(to).is_none() {
+            return Err(format!("{to} is not in the network any more"));
+        }
+        let (accepted, rules) = self.membrane.rules.rules()?;
+        let command = self.membrane.command(&accepted, &self.path)?;
+        let now = milliseconds();
+        let decided = decide(&rules, &command, &self.request, &BTreeMap::new(), &Counters::default(), now);
+        let rule: &Rule = match decided {
+            Decision::Allowed(rule) => rule,
+            Decision::Stopped(_) => return Err("it is not allowed any more".to_string()),
+        };
+        let body = Json::parse(&String::from_utf8_lossy(&data))?;
+        // The other cell has put this in the place of something.
+        if body == Json::Null {
+            return Ok(data);
+        }
+        match rule.fits_reply(&body) {
+            Ok(()) => Ok(data),
+            Err(why) => {
+                self.gaps += 1;
+                self.why = Some(why);
+                Ok(b"null\n".to_vec())
             }
         }
     }
@@ -433,10 +585,18 @@ struct Incoming {
     over: Option<std::result::Result<(), String>>,
     end: End,
     interrupted: Rc<dyn Fn() -> bool>,
+    /// If it comes from another cell.
+    asked: Option<Asked>,
 }
 
 impl Incoming {
-    fn new(reply: Reply, cover: Cover, end: End, interrupted: Rc<dyn Fn() -> bool>) -> Self {
+    fn new(
+        reply: Reply,
+        cover: Cover,
+        end: End,
+        interrupted: Rc<dyn Fn() -> bool>,
+        asked: Option<Asked>,
+    ) -> Self {
         let (part, sum) = (Vec::new(), Sha256::new());
         Incoming {
             reply,
@@ -450,6 +610,7 @@ impl Incoming {
             over: None,
             end,
             interrupted,
+            asked,
         }
     }
 
@@ -469,6 +630,12 @@ impl Incoming {
     }
 
     fn goes_on(&mut self, part: Part) {
+        let part = match (part, &mut self.asked) {
+            // Only a sign that the other cell is there.
+            (Part::Data(data), Some(_)) if data.is_empty() => return,
+            (Part::Data(data), Some(asked)) => asked.record(data).map_or_else(Part::Cut, Part::Data),
+            (part, _) => part,
+        };
         match part {
             Part::Data(data) => {
                 self.size += data.len() as u64;
@@ -533,6 +700,10 @@ impl Answer for Incoming {
 
 impl Drop for Incoming {
     fn drop(&mut self) {
+        if self.over.is_none() && self.reply.try_next().is_some_and(|part| matches!(part, Part::End)) {
+            // There was nothing more, and the program did not look.
+            self.over = Some(Ok(()));
+        }
         let mut more = Vec::new();
         if let Some((status, _)) = self.head {
             more.push(("status", number(status.into())));
@@ -543,6 +714,9 @@ impl Drop for Incoming {
             Some(Err(error)) => ("error", text(error)),
             None => ("error", text("the program did not read all of it")),
         });
+        if let Some(Asked { gaps, why: Some(why), .. }) = &self.asked {
+            more.extend([("gaps", number(*gaps)), ("stopped", text(why))]);
+        }
         self.end.write(more);
     }
 }
@@ -568,15 +742,27 @@ pub fn show_log(cell: &Path, only_stopped: bool) -> Result<()> {
         let get = |name| text_of(entry, name).unwrap_or_default();
         let (mark, outcome) = if is(entry, "stopped") {
             ("stopped", get("reason").to_string())
-        } else if is(entry, "sent") && !only_stopped {
+        } else if is(entry, "worked") && !only_stopped {
+            ("worked", get("reason").to_string())
+        } else if (is(entry, "sent") || is(entry, "arrived")) && !only_stopped {
             let outcome = answers.get(get("id")).map(|answer| {
                 let part = |name| answer.field(name).map(Json::to_string);
-                let status = part("status")
-                    .map(|status| format!("{status}, {} bytes", part("size").unwrap_or_default()));
-                let error = text_of(answer, "error").map(str::to_string);
-                [status, error].into_iter().flatten().collect::<Vec<_>>().join(", ")
+                let status = part("status").map(|status| match part("records") {
+                    Some(records) => format!("{status}, {records} records"),
+                    None => format!("{status}, {} bytes", part("size").unwrap_or_default()),
+                });
+                let word = |name| text_of(answer, name).map(str::to_string);
+                let left_out = word("stopped").map(|why| match part("gaps") {
+                    Some(gaps) => format!("{gaps} left out: {why}"),
+                    None => format!("content left out: {why}"),
+                });
+                [status, word("reason"), left_out, word("errors"), word("error")]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(", ")
             });
-            ("sent", outcome.unwrap_or_else(|| "nothing is known of an answer".to_string()))
+            (get("what"), outcome.unwrap_or_else(|| "nothing is known of an answer".to_string()))
         } else {
             continue;
         };

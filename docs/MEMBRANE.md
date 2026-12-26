@@ -2,8 +2,8 @@
 
 Status: built 2026-12-25, apart from what is under *Not built yet*.
 
-The membrane decides what may leave a cell. It is the only way out: a program has no
-network, only a function that asks cellsh to send an HTTP request. The rules look at that
+The membrane decides what may leave a cell, and what [other cells](NETWORKS.md) may ask of it. It is the only way
+out: a program has no network, only a function that asks cellsh to send a request. The rules look at that
 request, with its body, and not at the command that was typed. A script can hide what a
 command does, but not what is sent.
 
@@ -73,6 +73,7 @@ At the start of a line:
     type NAME VALUE            a name for a kind of value
     allow METHODS TARGET       only in the file of a command
     never METHODS TARGET       only in common.rules
+    accept METHODS CELL /BOX   what another cell may ask, see below
 
 `METHODS` is one or more with `or` between, as in `GET or HEAD`. A `never` can have `any`.
 `TARGET` is a site and a path, or a whole address. `https://*.example.com` is every host below
@@ -90,6 +91,7 @@ Below an `allow` or a `never`:
     body VALUE                 a JSON body that is not a group of fields
     body form                  the fields of a form, a line for each
     body plain VALUE           a body of plain text
+    reply                      what another cell may answer, as in body. Only for cell://
 
 Each field is `NAME VALUE` or `NAME optional VALUE`. A field without a value has fields of
 its own in the lines below.
@@ -110,6 +112,28 @@ its own in the lines below.
 A pattern is a regular expression that always covers the whole text. It goes on to the end of
 its line. It has no `^` and `$`, no looking ahead or back, no flags and no `\d`, `\w` or `\s`,
 which mean more than most people think.
+
+## Other cells
+
+`TARGET` can also be `cell://NAME/BOX`, for another cell in the [network](NETWORKS.md). A box is one name. The content is JSON,
+and the only query is `?follow`, for a stream. The headers `accept`, `content-type` and `idempotency-key` need no rule.
+
+An `accept` says what another cell may ask of this one. `CELL` is its name, with or without `cell://`. It has the
+same lines for the body and `at most`, and also:
+
+    reply                      what the answer may be, as in body. Without it, there is no content
+    run LINE                   start a command. Only in common.rules, where it or keep has to be there
+    with PROGRAM and PROGRAM   which programs may send something further from that command
+    answer within TIME         30 seconds if nothing is said, and at most an hour
+    keep N, keep latest        let it wait
+    valid for TIME             how long it counts, at most 30 days. `keep N` needs it
+
+In the file of a program, that program tells the value (`GET`) or takes what comes. A `TIME` is a number with seconds, minutes,
+hours or days. If several rules are about the same box, only the cell, the methods, the content and `at most` can differ.
+
+What comes in is checked by the cell that gets it, with its own rules, whatever the other one has checked. Answers
+are checked by the cell that gives them and by the one that gets them. What does not fit becomes `null`, and the
+log says why. A `never` with `cell://NAME/BOX` is about requests in both directions.
 
 ## What an allow means
 
@@ -215,6 +239,16 @@ the answer and gives the status and the headers in the same form, or the error 2
 An answer may take 10 minutes to begin. A program that does not want to wait so long can close the
 number.
 
+Three more are for [what other cells ask](NETWORKS.md), if an `accept` for the program allows it:
+
+    box_tell(name, name_length, value, value_length) -> error
+    box_take(name, name_length, number_at) -> error
+    box_answer(number, status, body, body_length) -> error
+
+`box_tell` says how something is now, in JSON. `box_take` waits for the next thing in a box and does not hold the program up:
+`http_head` waits, and gives the name of the cell, with `again` in a second line if a program had it before without answering. The content
+is read from the number. `box_answer` says how it went. To close the number without it means that nobody knows.
+
 ## Programs that run others
 
 Rules are for a program and not for whoever started it. A program can run commands, so it can also
@@ -246,7 +280,7 @@ With the rules above, all of these are stopped:
 
 - It does not know whether an allowed request is wise. `GET` with a free text in the path or
   the query can carry information out. `*` and `anything` should be used with care.
-- What a program gets back is not checked. Text from outside can try to talk an AI into
+- What a program gets back is not checked, apart from what other cells answer. Text from outside can try to talk an AI into
   something, and the rules are what limits the result.
 - It does not replace emergency stops or certified safety systems.
 

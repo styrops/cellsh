@@ -47,7 +47,28 @@ impl Answer {
     }
 }
 
-/// Sends a request, and does not wait for the answer.
+/// Waits for what comes before the content.
+pub(crate) fn head(of: &File) -> Result<String, Failure> {
+    let mut text = vec![0; 4096];
+    loop {
+        let mut length = 0;
+        // SAFETY: the function writes no more than there is room for.
+        let error = unsafe { cell::http_head(of.as_raw_fd(), text.as_mut_ptr(), text.len(), &mut length) };
+        match error {
+            0 => {}
+            2 => return Err(Failure::Silent),
+            _ => return Err(Failure::Broken),
+        }
+        let fits = length as usize <= text.len();
+        text.resize(length as usize, 0);
+        if fits {
+            return Ok(String::from_utf8_lossy(&text).into_owned());
+        }
+    }
+}
+
+/// Sends a request, and does not wait for the answer. An address of another
+/// cell in the network is `cell://NAME/BOX`.
 pub fn send(method: &str, url: &str, headers: &[(String, String)], body: &[u8]) -> Result<Sent, Failure> {
     let mut head = format!("{method} {url}");
     for (name, value) in headers {
@@ -78,24 +99,7 @@ impl AsFd for Sent {
 impl Sent {
     /// Waits for the start of the answer.
     pub fn answer(self) -> Result<Answer, Failure> {
-        let mut text = vec![0; 4096];
-        loop {
-            let mut length = 0;
-            // SAFETY: the function writes no more than there is room for.
-            let error =
-                unsafe { cell::http_head(self.0.as_raw_fd(), text.as_mut_ptr(), text.len(), &mut length) };
-            match error {
-                0 => {}
-                2 => return Err(Failure::Silent),
-                _ => return Err(Failure::Broken),
-            }
-            let fits = length as usize <= text.len();
-            text.resize(length as usize, 0);
-            if fits {
-                break;
-            }
-        }
-        let text = String::from_utf8_lossy(&text);
+        let text = head(&self.0)?;
         let mut lines = text.lines();
         let status = lines.next().and_then(|line| line.parse().ok()).ok_or(Failure::Broken)?;
         let headers = lines.filter_map(|line| line.split_once(": "));

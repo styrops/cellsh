@@ -167,12 +167,12 @@ fn new_key(file: &Path) -> Result<()> {
     let text = hex(&bytes);
     let key = Key::parse(&text).map_err(|error| error.to_string())?;
     write_new(file, format!("{text}\n").as_bytes(), true)?;
-    println!("publisher  {}", key.publisher_id());
+    println!("publisher  {}", key.id());
     Ok(())
 }
 
 /// Writes a file that may not exist yet.
-fn write_new(path: &Path, data: &[u8], secret: bool) -> Result<()> {
+pub fn write_new(path: &Path, data: &[u8], secret: bool) -> Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

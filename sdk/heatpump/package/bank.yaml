@@ -1,0 +1,5 @@
+okb_version: "0.4"
+id: heatpump
+name: heatpump
+description: A simulated heat pump that other cells can ask and set.
+type: app

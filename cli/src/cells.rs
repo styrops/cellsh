@@ -16,14 +16,15 @@ use crate::cron;
 use crate::log;
 use crate::membrane::{self, Accepted, RuleFile};
 use crate::mount::Mount;
+use crate::network;
 use crate::packages;
 use crate::repository::{Change, Repository, Result};
 use crate::session;
 use crate::turn::{self, Info, Presence, Turn};
 
-const COMMANDS: [&str; 15] = [
-    "attach", "bank", "cron", "detach", "help", "install", "list", "log", "login", "new", "remove", "rules",
-    "sessions", "stop", "upgrade",
+const COMMANDS: [&str; 16] = [
+    "attach", "bank", "cron", "detach", "help", "install", "list", "log", "login", "network", "new",
+    "remove", "rules", "sessions", "stop", "upgrade",
 ];
 
 const USAGE: &str = "usage: cellsh new NAME              make a cell that lasts
@@ -229,7 +230,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
                 access.passphrase_file = given.next().map(PathBuf::from);
             }
             "--rules" if command == "install" => with_rules = true,
-            "--background" if command == "cron" => names.push(arg.as_str()),
+            "--background" if matches!(command, "cron" | "network") => names.push(arg.as_str()),
             "--watch" if command == "attach" => watches = true,
             "--stopped" if command == "log" => only_stopped = true,
             _ if arg.starts_with('-') => return Some(Err(USAGE.to_string())),
@@ -239,9 +240,10 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
     let result = match (command, names.as_slice()) {
         ("help", []) => {
             println!(
-                "{}\n{USAGE}\n{}\n{}\n{}",
+                "{}\n{USAGE}\n{}\n{}\n{}\n{}",
                 crate::USAGE,
                 cron::USAGE,
+                network::USAGE,
                 crate::login::USAGE,
                 crate::banks::USAGE
             );
@@ -253,6 +255,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
         ("install", [name, file]) => install(name, file.as_ref(), &access, with_rules),
         ("remove", [name, package]) => remove(name, package),
         ("cron", args) => cron::command(args),
+        ("network", args) => network::command(args),
         ("sessions", [name]) => list_sessions(name),
         ("attach", [name]) => return Some(attach(name, None, watches)),
         ("attach", [name, session]) => return Some(attach(name, Some(session), watches)),

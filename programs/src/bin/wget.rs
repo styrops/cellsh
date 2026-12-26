@@ -124,7 +124,9 @@ fn ask(args: &Args, request: &Request, url: &mut String) -> Result<Answer, Strin
     let (mut headers, mut body) = (request.headers.clone(), request.body.as_slice());
     for _ in 0..=MAX_REDIRECTS {
         let answer = http::send(method, url, &headers, body).map_err(|failure| match failure {
-            Failure::Unclear if !url.starts_with("http") => "only http and https are supported".to_string(),
+            Failure::Unclear if !url.starts_with("http") && !url.starts_with("cell://") => {
+                "only https, http and cell are supported".to_string()
+            }
             failure => failure.to_string(),
         })?;
         if args.has('S') {

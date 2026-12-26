@@ -268,7 +268,7 @@ fn wrong_rules_are_explained() {
         (
             "wget",
             "alow GET pump /",
-            "wget.rules, line 1: a line cannot begin with \"alow\". It is site, type, or allow",
+            "wget.rules, line 1: a line cannot begin with \"alow\". It is site, type, allow or accept",
         ),
         ("wget", "allow GET pmp /", "wget.rules, line 1: there is no site \"pmp\""),
         ("wget", "allow GET pump", "the path is missing"),

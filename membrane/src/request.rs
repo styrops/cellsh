@@ -52,9 +52,17 @@ pub struct Request {
     pub body: Body,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scheme {
+    Http,
+    Https,
+    /// Another cell. The host is its name, and there is no port.
+    Cell,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Url {
-    pub https: bool,
+    pub scheme: Scheme,
     pub host: String,
     pub port: u16,
     /// Decoded. The path `/` is one empty part.
@@ -140,17 +148,22 @@ pub fn read_host(text: &str) -> Result<String, String> {
 }
 
 /// Scheme, host and port, and what comes after them.
-pub fn read_start(text: &str) -> Result<(bool, &str, u16, &str), String> {
-    let (https, rest) = if let Some(rest) = text.strip_prefix("https://") {
-        (true, rest)
+pub fn read_start(text: &str) -> Result<(Scheme, &str, u16, &str), String> {
+    let (scheme, rest) = if let Some(rest) = text.strip_prefix("https://") {
+        (Scheme::Https, rest)
     } else if let Some(rest) = text.strip_prefix("http://") {
-        (false, rest)
+        (Scheme::Http, rest)
+    } else if let Some(rest) = text.strip_prefix("cell://") {
+        (Scheme::Cell, rest)
     } else {
-        return Err(format!("{} does not begin with https:// or http://", shorten(text)));
+        return Err(format!("{} does not begin with https://, http:// or cell://", shorten(text)));
     };
     let (place, after) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
     if place.contains('@') {
         return Err("an address cannot hold a login".to_string());
+    }
+    if scheme == Scheme::Cell {
+        return Ok((scheme, place, 0, after));
     }
     let is_port = |text: &str| !text.contains(']');
     let (host, port) = match place.rsplit_once(':').filter(|(_, port)| is_port(port)) {
@@ -159,13 +172,17 @@ pub fn read_start(text: &str) -> Result<(bool, &str, u16, &str), String> {
             let port = port.parse().ok().filter(|_| digits);
             (host, port.ok_or_else(|| format!("{} has no valid port", shorten(place)))?)
         }
-        None => (place, if https { 443 } else { 80 }),
+        None => (place, if scheme == Scheme::Https { 443 } else { 80 }),
     };
-    Ok((https, host, port, after))
+    Ok((scheme, host, port, after))
 }
 
-pub fn write_start(https: bool, host: &str, port: u16) -> String {
-    let (scheme, usual) = if https { ("https", 443) } else { ("http", 80) };
+pub fn write_start(scheme: Scheme, host: &str, port: u16) -> String {
+    let (scheme, usual) = match scheme {
+        Scheme::Https => ("https", 443),
+        Scheme::Http => ("http", 80),
+        Scheme::Cell => ("cell", 0),
+    };
     if port == usual { format!("{scheme}://{host}") } else { format!("{scheme}://{host}:{port}") }
 }
 
@@ -197,7 +214,7 @@ impl Url {
         if text.contains(|c: char| c.is_whitespace() || c.is_control()) {
             return Err("an address cannot have spaces".to_string());
         }
-        let (https, host, port, rest) = read_start(text)?;
+        let (scheme, host, port, rest) = read_start(text)?;
         let host = read_host(host)?;
         if rest.contains('#') {
             return Err("the part after # is not for the server".to_string());
@@ -213,13 +230,13 @@ impl Url {
             });
             parts.push(decoded.ok_or_else(|| format!("the path has an unclear part, {}", shorten(part)))?);
         }
-        Ok(Url { https, host, port, path: parts, query: read_form(query)? })
+        Ok(Url { scheme, host, port, path: parts, query: read_form(query)? })
     }
 }
 
 impl fmt::Display for Url {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&write_start(self.https, &self.host, self.port))?;
+        f.write_str(&write_start(self.scheme, &self.host, self.port))?;
         for part in &self.path {
             write!(f, "/{}", encode(part, ":@=,+!$&'()*"))?;
         }
@@ -337,6 +354,7 @@ mod tests {
             ("http://127.0.0.1/", "http://127.0.0.1/"),
             ("http://[::1]:81/", "http://[::1]:81/"),
             ("https://a.se/x?", "https://a.se/x"),
+            ("cell://heat-pump/temperature?follow", "cell://heat-pump/temperature?follow="),
         ] {
             let url = Url::parse(text).unwrap();
             assert_eq!(url.to_string(), written, "{text}");
@@ -389,6 +407,9 @@ mod tests {
             "https://a.se/?a=1&&b=2",
             "https://a.se/?a=%f",
             "https://a.se/a\nb",
+            "cell://heat_pump/x",
+            "cell://pump:80/x",
+            "cell:///x",
         ] {
             assert!(Url::parse(text).is_err(), "{text}: {:?}", Url::parse(text));
         }

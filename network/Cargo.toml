@@ -1,0 +1,19 @@
+[package]
+name = "cellsh-network"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+cellsh-bank = { path = "../bank" }
+getrandom = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+snow = { version = "0.10", default-features = false, features = [
+    "std",
+    "use-aes-gcm",
+    "use-curve25519",
+    "use-getrandom",
+    "use-sha2",
+] }

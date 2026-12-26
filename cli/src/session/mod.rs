@@ -91,7 +91,7 @@ fn unpack(content: &[u8]) -> Option<(u16, u16)> {
 }
 
 /// The folder for sockets. It must be ours, and closed to all others.
-fn sockets() -> Result<PathBuf> {
+pub fn sockets() -> Result<PathBuf> {
     let user = geteuid().as_raw();
     let place = match std::env::var_os("XDG_RUNTIME_DIR").filter(|place| Path::new(place).is_absolute()) {
         Some(place) => PathBuf::from(place).join("cellsh"),

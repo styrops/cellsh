@@ -14,11 +14,11 @@ use cellsh_shell::NoAnswer;
 use wasmtime::{Caller, Linker};
 
 use crate::files::{Open, has_room, insert};
-use crate::{BADF, FAULT, SUCCESS, State, memory, range, write, write_u32};
+use crate::{BADF, FAULT, MAX_INSTRUCTIONS, SUCCESS, State, memory, range, write, write_u32};
 
-const STOPPED: i32 = 1;
+pub const STOPPED: i32 = 1;
 const SILENT: i32 = 2;
-const UNCLEAR: i32 = 3;
+pub const UNCLEAR: i32 = 3;
 
 fn send(
     caller: &mut Caller<'_, State>,
@@ -43,8 +43,14 @@ fn send(
 }
 
 fn head(caller: &mut Caller<'_, State>, fd: u32, at: u32, size: u32, length_at: u32) -> Result<(), i32> {
-    let Some(Open::Answer(answer)) = caller.data_mut().open.get_mut(&fd) else { return Err(BADF) };
-    let head = answer.head().ok_or(SILENT)?.to_string();
+    let head = match caller.data_mut().open.get_mut(&fd) {
+        Some(Open::Answer(answer)) => answer.head(),
+        Some(Open::Taken(taken)) => taken.head(),
+        _ => return Err(BADF),
+    };
+    let head = head.ok_or(SILENT)?.to_string();
+    // It used its time to wait, so it may go on for as long.
+    let _ = caller.set_fuel(MAX_INSTRUCTIONS);
     if head.len() <= size as usize {
         write(caller, at, head.as_bytes()).ok_or(FAULT)?;
     }

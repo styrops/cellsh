@@ -10,7 +10,7 @@ use crate::decide::{Counters, Measured, allows, breaks, breaks_json, breaks_text
 use crate::json::Json;
 use crate::number::Number;
 use crate::pattern::{Common, Pattern, common};
-use crate::request::{Body, FORM, PLAIN, Request, Url, is_segment};
+use crate::request::{Body, FORM, PLAIN, Request, Scheme, Url, is_segment};
 use crate::rules::*;
 
 /// Something in the rules that must be changed before they can be used.
@@ -341,7 +341,7 @@ impl Checker<'_> {
             if site.wildcard { format!("www.{}", site.host) } else { site.host.clone() }
         };
         let Some(never) = never else { return Some(own(allow)) };
-        let same = allow.https == never.https && allow.port == never.port;
+        let same = allow.scheme == never.scheme && allow.port == never.port;
         // The one that says more decides.
         [own(allow), own(never)]
             .into_iter()
@@ -382,7 +382,7 @@ impl Checker<'_> {
                     Body::Form(_) => FORM,
                     Body::Plain(_) => PLAIN,
                 };
-                let url = Url { https: allow.site.https, host, port: allow.site.port, path, query };
+                let url = Url { scheme: allow.site.scheme, host, port: allow.site.port, path, query };
                 let method = method.clone();
                 Example((
                     Request { method, url, headers, content_type: content_type.to_string(), body },
@@ -398,7 +398,7 @@ impl Checker<'_> {
 pub fn check(rules: &Rules) -> Vec<Problem> {
     let checker = Checker { rules, segment: Pattern::new(SEGMENT).expect("the pattern is right") };
     let mut problems = Vec::new();
-    for allow in &rules.allows {
+    for allow in rules.allows.iter().chain(rules.accepts.iter().map(|accept| &accept.rule)) {
         let mut problem = |text| problems.push(Problem { file: allow.file.clone(), line: allow.line, text });
         if let Nothing = checker.request(allow, None) {
             problem("this rule can never allow anything".to_string());
@@ -446,33 +446,73 @@ pub fn abilities(rules: &Rules) -> Vec<String> {
         let login =
             rule.site.login.as_ref().map_or(String::new(), |login| format!(" with the login {login}"));
         lines.push(format!("  {}{private}{login}{limit}", rule.target()));
-        for condition in &rule.when {
-            lines.push(format!("    only when {} is {}", condition.reading, condition.value));
+        details(&mut lines, rule);
+    }
+    for accept in &rules.accepts {
+        let Accept { rule, place, keep, run, seconds, valid } = accept;
+        if last != "accept" {
+            lines.push("others may".to_string());
+            last = "accept";
         }
-        for segment in &rule.path {
-            if let Segment::Any { name, value } = segment {
-                lines.push(format!("    {{{name}}} is {value}"));
-            }
+        let limit = rule.limit.as_ref().map_or(String::new(), |limit| format!(", {limit}"));
+        lines.push(format!("  {} /{place} from {}{limit}", rule.methods.join(" or "), rule.site.host));
+        details(&mut lines, rule);
+        lines.push(match (run, keep) {
+            (Some(run), _) => format!("    starts: {}", run.line),
+            (None, _) if accept.is_state() => format!("    gives what {} said last", rule.file),
+            (None, _) => format!("    goes to {}", rule.file),
+        });
+        if let Some(run) = run {
+            lines.push(match run.with.as_slice() {
+                [] => "    which may send nothing further".to_string(),
+                with => format!("    in which only {} may send requests", with.join(" and ")),
+            });
         }
-        match &rule.query {
-            Fields::Anything => lines.push("    with anything after ?".to_string()),
-            Fields::These(fields) => describe(&mut lines, "    after ?, ", fields),
+        match keep {
+            Keep::Nothing if accept.is_state() => {}
+            Keep::Nothing => lines.push(format!("    is answered within {}", written_time(*seconds))),
+            Keep::Latest => lines.push("    waits if nobody is there, only the newest".to_string()),
+            Keep::Queue(count) => lines.push(format!("    waits in order, up to {count}")),
         }
-        let is_usual = |field: &Field| {
-            field.name == "accept"
-                && field.optional
-                && matches!(field.value, Value::Text { longest: Some(200), pattern: None })
-        };
-        let headers: Vec<Field> = rule.headers.iter().filter(|field| !is_usual(field)).cloned().collect();
-        describe(&mut lines, "    header ", &headers);
-        match &rule.body {
-            BodyRule::Empty => {}
-            BodyRule::Json(value) => describe_value(&mut lines, "    body", value, false),
-            BodyRule::Form(fields) => describe(&mut lines, "    form ", fields),
-            BodyRule::Plain(value) => lines.push(format!("    plain text: {value}")),
+        if let Some(valid) = valid {
+            lines.push(format!("    is too old after {}", written_time(*valid)));
         }
     }
     lines
+}
+
+/// What a request may have in it.
+fn details(lines: &mut Vec<String>, rule: &Rule) {
+    for condition in &rule.when {
+        lines.push(format!("    only when {} is {}", condition.reading, condition.value));
+    }
+    for segment in &rule.path {
+        if let Segment::Any { name, value } = segment {
+            lines.push(format!("    {{{name}}} is {value}"));
+        }
+    }
+    match &rule.query {
+        Fields::Anything => lines.push("    with anything after ?".to_string()),
+        Fields::These(_) if rule.site.scheme == Scheme::Cell => {}
+        Fields::These(fields) => describe(lines, "    after ?, ", fields),
+    }
+    let is_usual = |field: &Field| {
+        field.name == NUMBER
+            || field.name == "accept"
+                && field.optional
+                && matches!(field.value, Value::Text { longest: Some(200), pattern: None })
+    };
+    let headers: Vec<Field> = rule.headers.iter().filter(|field| !is_usual(field)).cloned().collect();
+    describe(lines, "    header ", &headers);
+    match &rule.body {
+        BodyRule::Empty => {}
+        BodyRule::Json(value) => describe_value(lines, "    body", value, false),
+        BodyRule::Form(fields) => describe(lines, "    form ", fields),
+        BodyRule::Plain(value) => lines.push(format!("    plain text: {value}")),
+    }
+    if let Some(reply) = &rule.reply {
+        describe_value(lines, "    reply", reply, false);
+    }
 }
 
 fn describe(lines: &mut Vec<String>, before: &str, fields: &[Field]) {

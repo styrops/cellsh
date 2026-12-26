@@ -6,6 +6,7 @@ Everything that cellsh does today, in detail. If you are new, begin with
 - [Cells that last](#cells-that-last)
 - [Sessions](#sessions)
 - [What may leave a cell](#what-may-leave-a-cell)
+- [Networks](#networks)
 - [Programs by others](#programs-by-others)
 - [At the prompt](#at-the-prompt)
 - [The editor](#the-editor)
@@ -153,6 +154,24 @@ for. The program never sees it: if the answer repeats it, cellsh puts `*` there.
 find a secret that the other side sends back in another form, such as encoded. Logins are in
 `~/.local/share/cellsh/logins`, readable for your account and not encrypted.
 
+## Networks
+
+    cellsh network new hall-1 [DAYS]        # a group of cells that know each other
+    cellsh network add hall-1 pump [NAME]   # let a cell in
+    cellsh network remove hall-1 pump       # take it out
+    cellsh network renew hall-1             # let the list count for longer, 30 days if nothing was said
+    cellsh network list [hall-1]            # who is in it
+    cellsh network boxes pump               # what other cells sent, and what waits
+    cellsh network drop pump events         # throw away the first thing that waits
+    cellsh network start | stop             # answer for the cells, in the background, or no more
+    cellsh network service                  # a file for systemd, to start with the computer
+
+In a cell, `/etc/hosts` lists the others, `ping` finds out whether one is there, `wget` asks at `cell://NAME/BOX`, and
+`mailbox` tells and takes. [Networks](NETWORKS.md) explains all of it.
+
+The key and the list of a network are in `~/.local/share/cellsh/networks/NAME`. Keep a copy of the key: without
+it nobody can change the list.
+
 ## What programs can start
 
 A program can run commands in its cell, as a script can. Each gets a session of its own: it starts
@@ -273,7 +292,7 @@ these built-in commands:
 
 These programs come with it, with the usual options of the GNU programs:
 
-    cat cron echo find grep head ls mkdir rg rm timeout vi vim wget
+    cat cron echo find grep head ls mailbox mkdir ping rg rm timeout vi vim wget
 
 ## Different from Bash
 
@@ -293,6 +312,7 @@ These programs come with it, with the usual options of the GNU programs:
   what was changed last, and `ls -l` shows the type and the size.
 - `cron` is not the one of Linux. It plans a few jobs, see [Schedules](SCHEDULES.md#jobs-of-programs).
 - `timeout` takes seconds and has no options. What the command writes as errors comes with its output.
+- `ping` only reaches cells in the same network, and `mailbox` is a program of cellsh.
 - `find` has no `-exec`. `grep` has no back-references.
 - `rg` is ripgrep 16.0.0, with all its options but `--pre`, `--search-zip` and `--pcre2`. It is
   changed in two places, so that it knows the folder of the shell and whether something is piped
@@ -307,8 +327,8 @@ These programs come with it, with the usual options of the GNU programs:
 A program can read its arguments, its exported variables and standard input, write to
 standard output and standard error, use the files of its cell, get random numbers, ask what
 time it is, and exit. At a terminal it can also ask for its size and for each key as it is pressed, which
-an editor needs. In a cell that lasts it can ask for HTTP requests, run commands and
-plan jobs, see above. That is all the
+an editor needs. In a cell that lasts it can ask for HTTP requests, run commands,
+plan jobs, and tell and take what other cells ask for, see above. That is all the
 runtime offers. A program that asks for anything else does
 not start.
 
@@ -325,6 +345,7 @@ itself is used, never something from a package. The folder can be deleted at any
 | Open files for each program       | 100                        |
 | Commands that a program runs at the same time | 4              |
 | Body of a request, and of an answer | 4 MiB and 64 MiB         |
+| Content between cells             | 60 000 bytes, and 30 000 for what a program tells or answers |
 | Memory for the whole of cellsh    | 2 GiB, then it is ended    |
 | Nested calls                      | 1000                       |
 

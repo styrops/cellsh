@@ -321,6 +321,28 @@ are in a file with its name, `nucleus.rules`. This lets it ask one model on one 
 `messages anything` means that all the agent has read can be sent to that model. So the question
 is not what it may say, but whether you trust who runs the model.
 
+## Rules between cells
+
+Cells in a [network](NETWORKS.md) can ask each other for things. The one that asks has an `allow`, with
+the name of the other cell in the address:
+
+    allow PUT cell://pump/setpoint
+      body
+        celsius number 15 to 25
+      reply
+        ok yes
+
+The one that answers has an `accept`, which says who may ask for what, and what happens then:
+
+    accept PUT agent /setpoint
+      body
+        celsius number 15 to 25
+      reply
+        ok yes
+      run /setpoint.sh "$1"
+
+`reply` is about the answer, and reads like `body`. [Networks](NETWORKS.md#rules-for-cells) has the rest.
+
 ## Good habits
 
 - **Allow what is needed**, not what might be. Begin with nothing, run the task, look in the log

@@ -10,6 +10,7 @@ mod clock;
 mod compiled;
 mod files;
 mod http;
+mod mailbox;
 mod start;
 mod terminal;
 
@@ -210,6 +211,7 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
     clock::link(&mut linker)?;
     files::link(&mut linker)?;
     http::link(&mut linker)?;
+    mailbox::link(&mut linker)?;
     start::link(&mut linker)?;
     terminal::link(&mut linker)?;
     linker.func_wrap(WASI, "proc_exit", |code: i32| -> wasmtime::Result<()> {

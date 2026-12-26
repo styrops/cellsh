@@ -1,0 +1,15 @@
+# What the cell `agent` may ask of the heat pump.
+
+accept GET agent /temperature
+  reply
+    celsius number
+    setpoint number
+  valid for 5 seconds
+
+accept PUT agent /setpoint
+  at most 10 per minute
+  body
+    celsius number 15 to 25
+  reply
+    setpoint number
+  answer within 5 seconds

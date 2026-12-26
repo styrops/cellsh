@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use crate::ast::*;
 use crate::files::{Content, Files, Found, TOO_LARGE, absolute};
-use crate::host::{Answer, Host, Io, NoAnswer, NotStarted, Running, Start, Stream, Terminal};
+use crate::host::{Answer, Host, Io, NoAnswer, NotStarted, Running, Start, Stream, Taken, Terminal};
 use crate::parser::{Parser, is_name};
 use crate::text::{quote, quote_if_needed};
 use crate::variables::{Key, Place, Scope, Value, Variable};
@@ -205,13 +205,25 @@ struct ProgramIo {
     too_large: Rc<Cell<bool>>,
 }
 
+impl ProgramIo {
+    /// Files are also for other sessions, which work while a program waits.
+    fn shares(&self, stream: &Stream) {
+        if matches!(stream, Stream::File(_)) {
+            self.host.catch_up();
+        }
+    }
+}
+
 impl Io for ProgramIo {
     fn read(&mut self, buffer: &mut [u8]) -> usize {
-        self.streams[0].as_ref().map_or(0, |stream| stream.read(&*self.host, buffer))
+        let Some(stream) = &self.streams[0] else { return 0 };
+        self.shares(stream);
+        stream.read(&*self.host, buffer)
     }
 
     fn write(&mut self, fd: u32, bytes: &[u8]) -> bool {
         let Some(stream) = &self.streams[fd as usize] else { return false };
+        self.shares(stream);
         let result = stream.write(&*self.host, bytes);
         if result == Err(TOO_LARGE) {
             self.too_large.set(true);
@@ -256,6 +268,14 @@ impl Io for ProgramIo {
 
     fn send(&self, head: &str, body: &[u8]) -> Result<Box<dyn Answer>, NoAnswer> {
         self.host.send(&self.program, head, body)
+    }
+
+    fn tell(&self, place: &str, value: &[u8]) -> Result<(), NoAnswer> {
+        self.host.tell(&self.program, place, value)
+    }
+
+    fn take(&self, place: &str) -> Result<Box<dyn Taken>, NoAnswer> {
+        self.host.take(&self.program, place)
     }
 
     fn start(&self, what: Start) -> Result<Box<dyn Running>, NotStarted> {

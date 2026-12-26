@@ -8,6 +8,7 @@ license.workspace = true
 base64 = "0.22"
 cellsh-bank = { path = "../bank" }
 cellsh-membrane = { path = "../membrane" }
+cellsh-network = { path = "../network" }
 cellsh-runtime = { path = "../runtime" }
 cap = "0.1"
 cellsh-shell = { path = "../shell" }

@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
-use cellsh_membrane::{Json, Site};
+use cellsh_membrane::{Json, Scheme, Site};
 use ureq::tls::{Certificate, ClientCert, PemItem, PrivateKey, RootCerts, TlsConfig, parse_pem};
 
 use crate::banks::plain;
@@ -270,7 +270,7 @@ fn add(name: &str, address: &str, options: &[&str]) -> Result<()> {
     if kinds > 1 || has("certificate") != has("key") || fields.len() == 1 {
         return Err(USAGE.to_string());
     }
-    if !site.https && (has("certificate") || has("authority")) {
+    if site.scheme != Scheme::Https && (has("certificate") || has("authority")) {
         return Err("certificates are only for https".to_string());
     }
     let json =

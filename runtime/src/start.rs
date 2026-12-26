@@ -9,7 +9,7 @@
 //!   exit code. Closing the number ends what still runs.
 //! - `wait(number, milliseconds) -> bits` waits for a key (1), if the program
 //!   asked for each key with `terminal_raw`, or for something to read from the
-//!   number of a command or a request (2). The number -1 stands for nothing.
+//!   number of a command, a request or a box (2). The number -1 stands for nothing.
 
 use std::time::Duration;
 
@@ -68,6 +68,7 @@ fn wait(caller: &mut Caller<'_, State>, number: u32, milliseconds: u32) -> i32 {
     let mut other = state.open.get_mut(&number);
     let mut is_ready = || match &mut other {
         Some(Open::Answer(answer)) => answer.is_ready(),
+        Some(Open::Taken(taken)) => taken.is_ready(),
         Some(Open::Running(running)) => running.is_ready(),
         _ => false,
     };

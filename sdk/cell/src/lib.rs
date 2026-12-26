@@ -1,9 +1,11 @@
 //! What a program can do in a cell besides reading and writing files: send
-//! requests, run commands, plan jobs, and wait for several things at once.
+//! requests, answer other cells, run commands, plan jobs, and wait for several
+//! things at once.
 //! Only cellsh has these functions. Elsewhere all of them fail.
 
 pub mod command;
 pub mod http;
+pub mod mailbox;
 
 use std::os::fd::{AsFd, AsRawFd};
 use std::time::Duration;
@@ -24,6 +26,9 @@ mod cell {
         pub fn jobs_start(words: *const u8, length: usize, number: *mut u32) -> i32;
         pub fn command_status(number: i32, at: *mut i32) -> i32;
         pub fn wait(number: i32, milliseconds: u32) -> i32;
+        pub fn box_tell(name: *const u8, name_length: usize, value: *const u8, length: usize) -> i32;
+        pub fn box_take(name: *const u8, length: usize, number: *mut u32) -> i32;
+        pub fn box_answer(number: i32, status: u32, body: *const u8, length: usize) -> i32;
     }
 }
 
@@ -49,6 +54,15 @@ mod cell {
     }
     pub unsafe extern "C" fn wait(_: i32, _: u32) -> i32 {
         0
+    }
+    pub unsafe extern "C" fn box_tell(_: *const u8, _: usize, _: *const u8, _: usize) -> i32 {
+        NOT_HERE
+    }
+    pub unsafe extern "C" fn box_take(_: *const u8, _: usize, _: *mut u32) -> i32 {
+        NOT_HERE
+    }
+    pub unsafe extern "C" fn box_answer(_: i32, _: u32, _: *const u8, _: usize) -> i32 {
+        NOT_HERE
     }
 }
 

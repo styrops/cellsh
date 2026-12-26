@@ -1,25 +1,34 @@
 //! What rules are made of.
 
 use std::fmt;
-use std::rc::Rc;
+use std::sync::Arc;
 
+use crate::decide::fits;
+use crate::json::Json;
 use crate::number::Number;
 use crate::pattern::Pattern;
-use crate::request::{Url, write_start};
+use crate::request::{Scheme, Url, write_start};
 
 /// The file with what all commands share. The others have the name of a
 /// command.
 pub const COMMON: &str = "common";
 
+/// The header with the number of a command. Whoever sends it again with the same
+/// number gets the first answer.
+pub const NUMBER: &str = "idempotency-key";
+
 #[derive(Debug, Default)]
 pub struct Rules {
     pub allows: Vec<Rule>,
     pub nevers: Vec<Rule>,
+    /// What other cells may ask of this one. In them, the site is the cell
+    /// that asks.
+    pub accepts: Vec<Accept>,
     pub sites: Vec<Site>,
     pub readings: Vec<Reading>,
 }
 
-/// An `allow` or a `never`.
+/// An `allow`, a `never` or what an `accept` lets in.
 #[derive(Debug)]
 pub struct Rule {
     /// The name of the file, which is that of the command.
@@ -36,13 +45,47 @@ pub struct Rule {
     /// If empty, the usual one for the body.
     pub content_types: Vec<String>,
     pub body: BodyRule,
+    /// What another cell may answer. Without this it can only say how it went.
+    pub reply: Option<Value>,
+}
+
+#[derive(Debug)]
+pub struct Accept {
+    pub rule: Rule,
+    /// The name in the address.
+    pub place: String,
+    pub keep: Keep,
+    /// What starts when something arrives, instead of a program that waits.
+    pub run: Option<Run>,
+    /// How long the answer may take.
+    pub seconds: u64,
+    /// How long something counts after it arrived.
+    pub valid: Option<u64>,
+}
+
+/// What becomes of something that arrives while nobody is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    /// It is refused.
+    Nothing,
+    /// Only the newest counts.
+    Latest,
+    /// They wait in order, up to so many.
+    Queue(usize),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub line: String,
+    /// The commands in it that may send requests.
+    pub with: Vec<String>,
 }
 
 #[derive(Clone, Debug)]
 pub struct Site {
     /// Empty for an address that was written out.
     pub name: String,
-    pub https: bool,
+    pub scheme: Scheme,
     /// Without the `*.` of a wildcard.
     pub host: String,
     /// Whether it stands for all hosts below that one.
@@ -117,7 +160,7 @@ pub enum Value {
     Choice(Vec<String>),
     Text {
         longest: Option<usize>,
-        pattern: Option<Rc<Pattern>>,
+        pattern: Option<Arc<Pattern>>,
     },
     /// Both, or only this one.
     Bool(Option<bool>),
@@ -199,11 +242,15 @@ impl Value {
 impl Site {
     /// How its addresses begin, in its only form.
     pub fn start(&self) -> String {
-        write_start(self.https, &format!("{}{}", if self.wildcard { "*." } else { "" }, self.host), self.port)
+        write_start(
+            self.scheme,
+            &format!("{}{}", if self.wildcard { "*." } else { "" }, self.host),
+            self.port,
+        )
     }
 
     pub fn covers(&self, url: &Url) -> bool {
-        self.https == url.https && self.port == url.port && self.covers_host(&url.host)
+        self.scheme == url.scheme && self.port == url.port && self.covers_host(&url.host)
     }
 
     pub fn covers_host(&self, host: &str) -> bool {
@@ -223,6 +270,14 @@ impl Rule {
         format!("{methods} {}{path}", self.site.start())
     }
 
+    /// Whether a reply is one that the rule speaks of. The error is the reason.
+    pub fn fits_reply(&self, reply: &Json) -> Result<(), String> {
+        match &self.reply {
+            Some(value) => fits(value, reply, "reply"),
+            None => Err("the rule says nothing of a reply".to_string()),
+        }
+    }
+
     /// The name under which its uses are counted. Another limit or address
     /// starts from zero.
     pub fn key(&self) -> String {
@@ -233,6 +288,13 @@ impl Rule {
     /// Where it is, for a message.
     pub fn place(&self) -> String {
         format!("{}.rules, line {}", self.file, self.line)
+    }
+}
+
+impl Accept {
+    /// Whether it only gives what a program in this cell said before.
+    pub fn is_state(&self) -> bool {
+        self.rule.methods == ["GET"] && self.run.is_none()
     }
 }
 
@@ -247,6 +309,14 @@ impl fmt::Display for Segment {
 }
 
 const UNITS: [(&str, u64); 4] = [("second", 1), ("minute", 60), ("hour", 3600), ("day", 24 * 3600)];
+
+/// A time in the words of the rules.
+pub fn written_time(seconds: u64) -> String {
+    let (name, unit) =
+        UNITS.iter().rev().find(|(_, unit)| seconds.is_multiple_of(*unit)).unwrap_or(&UNITS[0]);
+    let count = seconds / unit;
+    format!("{count} {name}{}", if count == 1 { "" } else { "s" })
+}
 
 pub fn unit(word: &str) -> Option<u64> {
     UNITS.iter().find(|(name, _)| *name == word).map(|(_, seconds)| *seconds)
@@ -284,7 +354,7 @@ impl fmt::Display for Value {
             Value::Number(range) => write!(f, "{range}"),
             Value::Choice(choices) => {
                 let quoted: Vec<String> =
-                    choices.iter().map(|text| crate::json::Json::Text(text.clone()).to_string()).collect();
+                    choices.iter().map(|text| Json::Text(text.clone()).to_string()).collect();
                 f.write_str(&quoted.join(" or "))
             }
             Value::Text { longest, pattern } => {
@@ -302,3 +372,9 @@ impl fmt::Display for Value {
         }
     }
 }
+
+/// Several connections to a cell are decided at the same time.
+const _: () = {
+    const fn is_shared<T: Send + Sync>() {}
+    is_shared::<Rules>();
+};

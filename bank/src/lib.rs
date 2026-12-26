@@ -2,6 +2,7 @@
 //! objects they are made of. Knows nothing about the machine it runs on.
 
 pub mod git;
+pub mod key;
 mod okb;
 mod release;
 mod tar;
@@ -10,8 +11,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 
+pub use key::Key;
 pub use release::{
-    Draft, Key, MAX_RELEASE, Manifest, Release, check_manifest, check_version, date, decrypt, encrypt,
+    Draft, MAX_RELEASE, Manifest, Release, check_manifest, check_version, date, decrypt, encrypt,
     is_encrypted, make, verify,
 };
 

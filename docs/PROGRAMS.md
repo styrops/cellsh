@@ -57,6 +57,24 @@ Three things follow:
   by another program. What is in the rules cannot.
 - **Redirects are not followed.** The program sees the answer and can ask again.
 
+## Other cells
+
+A program can ask another cell, with `cell://pump/temperature` as the address in `http::send`. It can
+also be the one that answers:
+
+```rust
+mailbox::set("temperature", r#"{"celsius":21.4}"#)?;       // what others get when they ask
+
+let request = mailbox::take("setpoint")?;                  // wait for something to do
+println!("{} wants {}", request.from, request.body);
+request.answer(200, r#"{"ok":true}"#)?;                    // it is done
+```
+
+Answer only when it is done, since the other side believes it. If the program ends before that, the other side is told
+that nobody knows. With `mailbox::wait_for` and `cellsh_cell::wait` a program can do other things while it waits, as
+[`sdk/heatpump`](../sdk/heatpump) does. `package/rules/NAME.rules` then has an `accept` for each box. [Networks](NETWORKS.md) explains
+them.
+
 ## A screen
 
 For keys, colours and fields to type in there is [cellsh-tui](../sdk/tui). It uses

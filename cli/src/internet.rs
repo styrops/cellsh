@@ -96,8 +96,8 @@ pub struct Head {
 
 /// An answer that is on its way, and is read while it comes.
 pub struct Reply {
-    head: Receiver<Result<Head, String>>,
-    body: Receiver<Result<Vec<u8>, String>>,
+    pub head: Receiver<Result<Head, String>>,
+    pub body: Receiver<Result<Vec<u8>, String>>,
 }
 
 const FAILED: &str = "the request failed";

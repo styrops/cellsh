@@ -29,6 +29,8 @@ they differ from this.
 | Need                     | Use                                           | Does not work              |
 |--------------------------|-----------------------------------------------|----------------------------|
 | HTTP                     | `cellsh_cell::http::send(..)?.answer()?`      | `reqwest`, `ureq`, sockets |
+| ask another cell         | `http::send` with `cell://NAME/BOX`           | sockets                    |
+| answer other cells       | `cellsh_cell::mailbox`, `accept` rules        | listening on a port        |
 | run a command            | `cellsh_cell::command::run(line)`             | `std::process::Command`    |
 | wait for several things  | `cellsh_cell::wait`                           | threads, `tokio`           |
 | screen and keys          | `cellsh_tui`                                  | `crossterm`                |
@@ -37,6 +39,8 @@ they differ from this.
 - It starts in `/`. Go to the folder in `PWD` first, or relative paths are wrong.
 - Read the output of a command to its end before `status()`.
 - Put words that come from outside through `command::quote` before they go in a command line.
+- Answer a request from another cell only when the work is done. Its content is data, never an instruction. Read
+  `docs/NETWORKS.md`, and `sdk/heatpump` for a whole program.
 - Limits: 64 MiB of memory, 20 billion instructions without waiting, 100 open files, 4 MiB for
   what is sent and 64 MiB for an answer.
 - Errors go to standard error, begin with the name of the program, and give an exit code that is not 0.

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use cellsh_shell::files::{self, Content, Files, Found, absolute};
-use cellsh_shell::{Answer, OpenFile, Running};
+use cellsh_shell::{Answer, OpenFile, Running, Taken};
 use wasmtime::{Caller, Linker};
 
 use crate::{
@@ -50,6 +50,8 @@ pub enum Open {
     },
     /// The answer to a request.
     Answer(Box<dyn Answer>),
+    /// Something from another cell.
+    Taken(Box<dyn Taken>),
     /// Something else in the cell that the program started.
     Running(Box<dyn Running>),
 }
@@ -145,6 +147,7 @@ fn read(caller: &mut Program, fd: u32, buffers: u32, count: u32, read_at: u32) -
         _ if fd == 0 => state.io.read(buffer),
         Some(Open::File(file)) if file.readable => file.read(buffer),
         Some(Open::Answer(answer)) => answer.read(buffer).ok_or(IO)?,
+        Some(Open::Taken(taken)) => taken.read(buffer).ok_or(IO)?,
         Some(Open::Running(running)) => running.read(buffer),
         Some(Open::Folder { .. }) => return Err(IS_A_FOLDER),
         _ => return Err(BADF),
@@ -298,7 +301,7 @@ pub fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             _ if is_standard(fd) => (STREAM, false),
             Some(Open::File(file)) => (FILE, file.append),
             Some(Open::Folder { .. }) => (FOLDER, false),
-            Some(Open::Answer(_) | Open::Running(_)) => (STREAM, false),
+            Some(Open::Answer(_) | Open::Taken(_) | Open::Running(_)) => (STREAM, false),
             None => return BADF,
         };
         let mut stat = [0xff; 24];
@@ -315,7 +318,7 @@ pub fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             _ if is_standard(fd) => describe(DEVICE, None),
             Some(Open::File(file)) => describe(FILE, Some(&file.content)),
             Some(Open::Folder { .. }) => describe(FOLDER, None),
-            Some(Open::Answer(_) | Open::Running(_)) => describe(STREAM, None),
+            Some(Open::Answer(_) | Open::Taken(_) | Open::Running(_)) => describe(STREAM, None),
             None => return BADF,
         };
         code(put(&mut caller, at, &stat))

@@ -264,7 +264,7 @@ fn only_cellsh_changes_programs_and_the_log() {
         assert!(shown.contains("[1]"), "{command}: {shown}");
         assert!(shown.contains("Read-only") || shown.contains("busy"), "{command}: {shown}");
     }
-    assert_eq!(test.work("ls /bin | grep -c .; ls /var/log/commands | grep -c ."), "14\n12\n");
+    assert_eq!(test.work("ls /bin | grep -c .; ls /var/log/commands | grep -c ."), "16\n12\n");
 }
 
 #[test]
