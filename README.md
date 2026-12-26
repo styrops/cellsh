@@ -30,6 +30,12 @@ A request with 95 is stopped, whatever the script that sent it looks like:
 **This is a first version.** Nobody outside the project has reviewed how safe it is. Do not
 use it with real equipment that can hurt somebody.
 
+## How it looks
+
+A session in a cell, and a chat there with the agent [nucleus](https://github.com/styrops/nucleus):
+
+![Starting a session, leaving it, going back, and asking nucleus which pump needs attention](docs/images/session.gif)
+
 ## Try it
 
 Needs Linux, Rust 1.98 or later, a C compiler, `curl`, `patch` and `make`. [Installing](docs/INSTALL.md)
