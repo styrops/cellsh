@@ -50,7 +50,7 @@ const USAGE: &str =
        cellsh sessions|attach|detach|stop CELL ...
        cellsh cron ...
 options: --name NAME              call the session so, for `cellsh attach`
-         --mount FILE.bank:/PATH  show a knowledge bank in the cell, read-only
+         --mount FILE.bank:/PATH  show a bank in the cell, read-only
          --mount FOLDER:/PATH     work in a git folder: each command that changes files is a commit
          --root FILE.bank         start from a bank with programs in /bin, needs --publisher
          --publisher ID           only accept releases by this publisher

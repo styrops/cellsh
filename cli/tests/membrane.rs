@@ -280,7 +280,8 @@ fn a_rule_is_for_one_program() {
     let error = test.fails(&["--mount", "x.bank:/bin", "work", "-c", "wget"]);
     assert!(error.contains("nothing can be mounted at /bin"), "{error}");
     assert!(
-        test.fails(&["--mount", "x.bank:/usr/bin/a", "work", "-c", "wget"]).contains("nothing can be mounted")
+        test.fails(&["--mount", "x.bank:/usr/bin/a", "work", "-c", "wget"])
+            .contains("nothing can be mounted")
     );
 }
 

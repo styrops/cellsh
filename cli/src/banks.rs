@@ -1,4 +1,4 @@
-//! Knowledge banks on the machine: `.bank` files, and folders they are opened
+//! Banks on the machine: `.bank` files, and folders they are opened
 //! into.
 
 use std::fs::{self, OpenOptions};

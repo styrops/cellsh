@@ -9,7 +9,7 @@ Everything that cellsh does today, in detail. If you are new, begin with
 - [Programs by others](#programs-by-others)
 - [At the prompt](#at-the-prompt)
 - [The editor](#the-editor)
-- [Knowledge banks](#knowledge-banks)
+- [Banks](#banks)
 - [What works](#what-works)
 - [Different from Bash](#different-from-bash)
 - [The sandbox](#the-sandbox)
@@ -169,7 +169,7 @@ added with `--mount` is not there.
     cellsh list work
     cellsh remove work tools
 
-A package is a signed file. cellsh asks before it accepts a publisher for the first time, or
+A package is a [bank](#banks) with programs. cellsh asks before it accepts a publisher for the first time, or
 takes `--publisher ID` as the answer. A package can suggest rules for its programs. cellsh shows
 what they allow and asks, or takes `--rules` as the answer. After that, only the same publisher can replace a
 package, and no package can bring a program with a name that is taken. The signature and all
@@ -212,10 +212,12 @@ first steps.
 It has no windows, no plugins, no settings file, no block selection (Ctrl-V) and no marks. Its
 tests run thousands of random commands in it and in Vim, and compare the results.
 
-## Knowledge banks
+## Banks
 
-A knowledge bank is a set of files with a version, signed by its publisher, in one
-`.bank` file.
+A bank is a set of files with a version, signed by its publisher, in one `.bank` file. It holds
+knowledge, such as notes and documents, or programs, or both. Inside is a git bundle, so the files
+can always be opened with git. Knowledge you mount, as here. Programs you
+[install](#programs-by-others), and such a bank is called a package.
 
     cellsh --mount pumps.bank:/kb                  # read it in a cell
     cellsh bank open pumps.bank pumps              # open it into a folder

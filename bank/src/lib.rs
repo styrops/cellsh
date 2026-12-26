@@ -1,5 +1,4 @@
-//! Knowledge banks: reads, checks and makes signed releases (`.bank` files),
-//! and the git
+//! Banks: reads, checks and makes signed releases (`.bank` files), and the git
 //! objects they are made of. Knows nothing about the machine it runs on.
 
 pub mod git;

@@ -96,7 +96,7 @@ cellsh protects against what runs **in** a cell. That depends on:
 | `shell`    | The interpreter. Knows nothing of the machine and builds for WebAssembly   |
 | `runtime`  | Runs WebAssembly programs with Wasmtime                                   |
 | `membrane` | The rules, the check and the decision. Knows no network, files or clock   |
-| `bank`     | Knowledge banks and git objects. Knows nothing of the machine either      |
+| `bank`     | Banks and git objects. Knows nothing of the machine either                |
 | `cli`      | The `cellsh` command: cells, sessions, the network and the screen         |
 | `programs` | The programs, built for WebAssembly                                       |
 | `root`     | Makes a bank with the programs, to start a cell from                      |

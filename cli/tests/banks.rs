@@ -1,4 +1,4 @@
-//! Knowledge banks in a cell, checked with real git. `make test` builds
+//! Banks in a cell, checked with real git. `make test` builds
 //! cellsh first.
 
 use std::path::{Path, PathBuf};
