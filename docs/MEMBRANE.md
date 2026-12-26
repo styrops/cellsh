@@ -263,6 +263,9 @@ shows what they allow and asks. Suggested rules never take the place of rules th
 When a package is removed its rules no longer count, but the file stays. If you install it again,
 `cellsh install` tells you so, and `cellsh rules apply` lets them count again.
 
+`cellsh rules add NAME PROGRAM` shows the suggested rules again later and asks, also for a program that comes with
+cellsh. If they speak of a site that is not in `common.rules` yet, it says so.
+
 ## Examples of what is stopped
 
 With the rules above, all of these are stopped:

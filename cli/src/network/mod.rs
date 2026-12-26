@@ -14,7 +14,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError, sync_channel};
 use std::time::{Duration, Instant};
@@ -30,7 +30,7 @@ use crate::cells::{self, existing};
 use crate::membrane::{read, text, text_of};
 use crate::repository::{Result, replace};
 use crate::session;
-use crate::started::DEPTH;
+use crate::started::{DEPTH, itself};
 
 pub use members::Directory;
 use members::{FOLDER, KEY, Membership, at, list_file, networks};
@@ -97,7 +97,8 @@ pub fn start() -> Result<()> {
         return Ok(());
     }
     let failed = |error: std::io::Error| format!("the network cannot be started: {error}");
-    Command::new(std::env::current_exe().map_err(failed)?)
+    itself()
+        .map_err(failed)?
         .args(["network", "run", "--background"])
         // It does not belong to the program that needs it.
         .env_remove(DEPTH)

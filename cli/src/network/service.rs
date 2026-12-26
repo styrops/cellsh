@@ -8,7 +8,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -28,7 +28,7 @@ use super::{CHAIN, WITH, control};
 use crate::cells;
 use crate::membrane::{Current, Log, entry, log_folder, milliseconds, number, text, text_of};
 use crate::repository::Result;
-use crate::started::DEPTH;
+use crate::started::{DEPTH, itself};
 
 /// How many cells can take part in something that leads to something else.
 const MAX_CHAIN: usize = 3;
@@ -103,11 +103,10 @@ fn run(cell: &str, run: &Run, item: &Item, seconds: u64, alive: &mut dyn FnMut()
         outcome: Outcome::new(NOT_NOW, "not started"),
         errors: format!("it cannot be started: {error}"),
     };
-    let program = match std::env::current_exe() {
-        Ok(program) => program,
+    let mut command = match itself() {
+        Ok(command) => command,
         Err(error) => return failed(error),
     };
-    let mut command = Command::new(program);
     command
         .args([cell, "-c", &run.line, "cellsh", &item.from])
         .env(DEPTH, "1")

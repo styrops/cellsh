@@ -42,6 +42,16 @@ pub fn end_with_parent() {
     let _ = rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::TERM));
 }
 
+/// Starts cellsh again, as it is now. Its file may be another one since an
+/// update, or gone, but what runs goes on with what it began with.
+pub fn itself() -> io::Result<Command> {
+    let path = std::env::current_exe()?;
+    if cfg!(target_os = "linux") && !path.exists() {
+        return Ok(Command::new("/proc/self/exe"));
+    }
+    Ok(Command::new(path))
+}
+
 pub struct Started {
     child: Child,
     output: Receiver<Vec<u8>>,
@@ -74,7 +84,7 @@ impl Started {
         interrupted: Box<dyn Fn() -> bool>,
     ) -> io::Result<Self> {
         let (mut from, to) = pipe()?;
-        let mut command = Command::new(std::env::current_exe()?);
+        let mut command = itself()?;
         match what {
             Start::Command(line) => command.args([cell, "-c", line]),
             Start::Jobs(words) => command.args([JOBS, cell]).args(*words),

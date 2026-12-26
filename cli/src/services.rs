@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write, pipe};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -368,7 +368,7 @@ impl Kept {
         self.next = None;
         let spawn = || -> io::Result<Child> {
             let (from, to) = pipe()?;
-            let mut command = Command::new(std::env::current_exe()?);
+            let mut command = crate::started::itself()?;
             command.args([RUN, cell, &self.report.name]);
             command.stdin(Stdio::null()).stdout(to.try_clone()?).stderr(to);
             #[cfg(unix)]

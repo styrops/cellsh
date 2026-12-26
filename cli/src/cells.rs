@@ -9,16 +9,17 @@ use std::rc::Rc;
 use cellsh_bank::{Manifest, Release};
 use cellsh_membrane::{COMMON, Rules, abilities};
 use cellsh_runtime::{Compiled, Runtime};
-use cellsh_shell::files::Files;
+use cellsh_shell::files::{Files, Found};
 
 use crate::banks::{Access, plain};
 use crate::cron;
 use crate::log;
-use crate::membrane::{self, Accepted, RuleFile, draft};
+use crate::membrane::{self, Accepted, Program, RuleFile, draft};
 use crate::mount::Mount;
 use crate::network;
 use crate::packages;
 use crate::repository::{Change, Repository, Result};
+use crate::root;
 use crate::services;
 use crate::session;
 use crate::turn::{self, Info, Presence, Turn};
@@ -34,6 +35,7 @@ const USAGE: &str = "usage: cellsh new NAME              make a cell that lasts
        cellsh remove NAME PACKAGE
        cellsh upgrade NAME          give it the programs of this cellsh
        cellsh rules check|apply NAME
+       cellsh rules add NAME PROGRAM [--yes]  the ones that come with a program
        cellsh log NAME [--stopped]  what its programs sent, or tried to
        cellsh sessions NAME         what runs in the cell
        cellsh attach NAME [SESSION] [--watch]
@@ -187,7 +189,8 @@ pub fn runtime() -> Result<Runtime> {
     Runtime::new(Compiled::new(given, own)).map_err(|error| error.to_string())
 }
 
-/// Compiles the programs next to cellsh into a folder, for `make build`.
+/// Compiles the programs that come with cellsh into a folder, so that nobody
+/// waits for it later.
 pub fn compile(folder: &Path) -> Result<()> {
     let runtime = Runtime::new(Compiled::new(None, Some(folder.to_path_buf())));
     let (runtime, files) = (runtime.map_err(|error| error.to_string())?, Files::default());
@@ -200,15 +203,9 @@ pub fn compile(folder: &Path) -> Result<()> {
 
 /// Puts the programs that come with cellsh in `/bin`.
 pub fn add_programs(files: &Files) -> Result<()> {
-    let folder = std::env::current_exe().map_err(|error| error.to_string())?.with_file_name("programs");
     files.make_folders("/bin")?;
-    for entry in fs::read_dir(&folder).map_err(at(&folder))? {
-        let path = entry.map_err(at(&folder))?.path();
-        let name = path.file_stem().and_then(|name| name.to_str());
-        if let (Some(name), Some("wasm")) = (name, path.extension().and_then(|end| end.to_str())) {
-            let program = fs::read(&path).map_err(at(&path))?;
-            *files.create(&format!("/bin/{name}"))?.bytes.borrow_mut() = program;
-        }
+    for (name, program) in root::read()?.programs {
+        *files.create(&format!("/bin/{name}"))?.bytes.borrow_mut() = program;
     }
     Ok(())
 }
@@ -231,6 +228,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
                 access.passphrase_file = given.next().map(PathBuf::from);
             }
             "--rules" if command == "install" => with_rules = true,
+            "--yes" if command == "rules" => with_rules = true,
             "--background" if matches!(command, "cron" | "network") => names.push(arg.as_str()),
             "--watch" if command == "attach" => watches = true,
             "--stopped" if command == "log" => only_stopped = true,
@@ -268,6 +266,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
         ("upgrade", [name]) => upgrade(name),
         ("rules", ["check", name]) => check_rules(name, false),
         ("rules", ["apply", name]) => check_rules(name, true),
+        ("rules", ["add", name, program]) => add_rules(name, program, with_rules),
         ("log", [name]) => existing(name).and_then(|cell| membrane::show_log(&cell, only_stopped)),
         _ => Err(USAGE.to_string()),
     };
@@ -457,6 +456,9 @@ fn install(name: &str, file: &Path, access: &Access, with_rules: bool) -> Result
     let (id, version) = (bank.id.clone(), plain(&bank.version));
     if before.as_ref().is_some_and(|before| *before == release.manifest) {
         println!("{id} {version} is installed already");
+        for (command, _) in suggested_rules(&release) {
+            println!("Rules come with {command}. To look at them: cellsh rules add {name} {command}");
+        }
         return Ok(());
     }
     approve(&release.manifest, access)?;
@@ -482,8 +484,9 @@ fn install(name: &str, file: &Path, access: &Access, with_rules: bool) -> Result
         None => println!("Installed {id} {version}"),
     }
     let packages = packages::installed(&files)?;
-    for (program, text) in &suggested {
-        suggest(&folder, &packages, program, text, with_rules)?;
+    for (command, text) in &suggested {
+        let program = membrane::program(command, false, &packages);
+        suggest(name, &folder, program, (command, text), with_rules)?;
     }
     packages
         .iter()
@@ -628,36 +631,49 @@ fn suggested_rules(release: &Release) -> Vec<(String, String)> {
     release.files.iter().filter_map(read).collect()
 }
 
-/// Asks whether to use rules that a package came with. What a person wrote
+/// Asks whether to use rules that a program came with. What a person wrote
 /// stays, and nothing counts that was not agreed to.
-fn suggest(cell: &Path, packages: &[Manifest], command: &str, text: &str, agreed: bool) -> Result<()> {
+fn suggest(
+    name: &str,
+    cell: &Path,
+    program: Option<Program>,
+    (command, text): (&str, &str),
+    agreed: bool,
+) -> Result<()> {
     let place = draft(cell, command);
     if place.exists() {
         if fs::read_to_string(&place).map_err(at(&place))? != text {
-            println!("The rules for {command} stay as they are. The package now suggests others.");
+            println!(
+                "The rules for {command} stay as they are, in {}. Others are suggested now.",
+                place.display()
+            );
+        } else {
+            println!("The rules for {command} are there. To let them count: cellsh rules apply {name}");
         }
         return Ok(());
     }
+    let later = format!("cellsh rules add {name} {command}");
     let mut accepted = Accepted::load(cell)?;
     accepted.0.retain(|file| file.name != command);
-    let program = membrane::program(command, false, packages);
     accepted.0.push(RuleFile { name: command.to_string(), program, text: text.to_string() });
     let mut rules = match accepted.rules() {
         Ok(rules) => rules,
         Err(problems) => {
             println!(
-                "The package suggests rules for {command}, but they do not fit here:\n{}",
-                plain_lines(&problems)
+                "The rules that come with {command} do not fit here yet:\n{}\n\
+                 Write what is missing in {}, and then:\n  cellsh rules apply {name}\n  {later}",
+                plain_lines(&problems),
+                draft(cell, COMMON).display()
             );
             return Ok(());
         }
     };
     rules.allows.retain(|rule| rule.file == command);
-    println!("The package suggests these rules:");
+    println!("These rules come with {command}:");
     show_abilities(&rules);
     if !agreed {
         if !io::stdin().is_terminal() {
-            println!("They do not count. `cellsh install` with --rules accepts them");
+            println!("They do not count. To accept them: {later} --yes");
             return Ok(());
         }
         if !agrees("Allow this?")? {
@@ -666,10 +682,41 @@ fn suggest(cell: &Path, packages: &[Manifest], command: &str, text: &str, agreed
         }
     }
     accepted.0.sort_by(|a, b| a.name.cmp(&b.name));
-    accepted.save(cell, &format!("cellsh install, rules for {command}"))?;
+    accepted.save(cell, &format!("The rules that come with {command}"))?;
     write_draft(cell, command, text)?;
     println!("The rules are in {}", place.display());
     Ok(())
+}
+
+/// Uses the rules that come with a program, whether it is one of cellsh or of
+/// a package.
+fn add_rules(name: &str, command: &str, agreed: bool) -> Result<()> {
+    let folder = existing(name)?;
+    let none =
+        || format!("no rules come with {command}. `cellsh rules check {name}` shows where to write some");
+    if !packages::is_plain_name(command) {
+        return Err(none());
+    }
+    let tree = folder.join("tree");
+    let (program, text) = if tree.join("bin").join(command).exists() {
+        (membrane::program(command, true, &[]), root::read()?.rules.remove(command))
+    } else {
+        let files = Files::default();
+        let cell = Cell::session(&folder, &files, &[], &|| false)?;
+        let package = cell
+            .packages
+            .iter()
+            .find(|package| package.files.iter().any(|file| file.path.strip_prefix("bin/") == Some(command)));
+        let package = package.ok_or_else(|| format!("{name} has no program {command}"))?;
+        let path = format!("/{}/{}/rules/{command}.rules", packages::SHARE, package.bank.id);
+        let text = match files.find(&path) {
+            Some(Found::File(content)) => String::from_utf8(content.bytes.borrow().clone()).ok(),
+            _ => None,
+        };
+        (membrane::program(command, false, std::slice::from_ref(package)), text)
+    };
+    let text = text.ok_or_else(none)?;
+    suggest(name, &folder, program, (command, &text), agreed)
 }
 
 fn plain_lines(text: &str) -> String {
@@ -710,7 +757,8 @@ fn upgrade(name: &str) -> Result<()> {
         if let Some(taken) = names.find(|name| programs.iter().any(|program| program == name)) {
             let id = &package.bank.id;
             return Err(format!(
-                "cellsh has a program {taken} now, and so has the package {id}. Remove it first"
+                "cellsh has a program {taken} now, and so has the package {id}. To use the one of cellsh:\n  \
+                 cellsh remove {name} {id}\n  cellsh upgrade {name}\n  cellsh rules apply {name}"
             ));
         }
     }

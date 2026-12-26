@@ -7,7 +7,7 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
-use std::process::{Child, Command};
+use std::process::Child;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -291,7 +291,7 @@ fn run(
     let start = Instant::now();
     fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
     let (ours, theirs) = new_terminal(size)?;
-    let mut shell = Command::new(std::env::current_exe()?)
+    let mut shell = crate::started::itself()?
         .args(["--session", &number.to_string()])
         .args(args)
         // What `Screen` understands.

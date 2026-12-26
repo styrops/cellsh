@@ -3,7 +3,7 @@
 use std::io::{self, BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
@@ -29,7 +29,8 @@ pub fn start(
 ) -> Result<()> {
     let failed = |error: io::Error| format!("the session cannot start: {error}");
     let limit = limit.unwrap_or_default().as_secs();
-    let mut server = Command::new(std::env::current_exe().map_err(failed)?)
+    let mut server = crate::started::itself()
+        .map_err(failed)?
         .arg("--serve")
         .arg(cell)
         .args([number.to_string(), columns.to_string(), rows.to_string(), limit.to_string()])

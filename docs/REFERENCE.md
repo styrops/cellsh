@@ -123,6 +123,7 @@ Then
 
     cellsh rules check work      # what is wrong, or what each command may do
     cellsh rules apply work      # the same, and the rules count from now on
+    cellsh rules add work fetch  # look at the rules that come with a program, and accept them
     cellsh log work              # what was sent, and what was stopped and why
     cellsh log work --stopped
 
@@ -283,6 +284,12 @@ the programs that come with cellsh, as `bin/root-VERSION.bank`:
 
 The first time it makes a key in `~/.config/cellsh/key`. `KEY=FILE` uses another one, and
 `VERSION=1.0.0` sets the version, which must be a new one when the programs have changed.
+
+The bank can also be a part of cellsh, so that everything is one file. Build it with the path of the bank
+in `CELLSH_ROOT`. Then `cellsh new` and `cellsh upgrade` take the programs from there, and not from the
+folder next to cellsh. [`dists`](https://github.com/styrops/dists) does this, with more programs:
+
+    CELLSH_ROOT="$PWD/bin/root-1.0.0.bank" cargo build --release --target-dir target/one
 
 To make one of your own, put WebAssembly files in `bin`, without `.wasm` in the name, next
 to a `bank.yaml` and an `index.md` as in the folder `root`, and export it.

@@ -10,7 +10,7 @@
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Stdio;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -28,7 +28,7 @@ use crate::repository::{Files, Result};
 use crate::schedule::{Job, parse};
 use crate::services::{self, Keeper};
 use crate::session;
-use crate::started::DEPTH;
+use crate::started::{DEPTH, itself};
 use crate::turn;
 
 pub const USAGE: &str =
@@ -285,7 +285,8 @@ pub fn start() -> Result<()> {
         return Ok(());
     }
     let failed = |error: io::Error| format!("the schedules cannot be run: {error}");
-    Command::new(std::env::current_exe().map_err(failed)?)
+    itself()
+        .map_err(failed)?
         .args(["cron", "run", "--background"])
         // It does not belong to the program that planned something.
         .env_remove(DEPTH)

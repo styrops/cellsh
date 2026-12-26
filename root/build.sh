@@ -10,18 +10,24 @@ source=$(dirname "$0")
 folder=$(mktemp -d)
 trap 'rm -rf "$folder"' EXIT
 new=$folder/new
-mkdir -p "$new/bin"
+mkdir -p "$new/bin" "$new/rules"
 cp "$source/bank.yaml" "$source/index.md" "$new"
 for program in "$(dirname "$cellsh")"/programs/*.wasm; do
     cp "$program" "$new/bin/$(basename "$program" .wasm)"
 done
 # A bank has no files marked as executable. cellsh looks at what is in them.
 chmod -x "$new"/bin/*
+# Those that some of them suggest.
+for rules in "$(dirname "$cellsh")"/programs/*.rules; do
+    [ -e "$rules" ] || continue
+    cp "$rules" "$new/rules"
+done
 
 if [ -e "$output" ]; then
     # A release never changes, so other programs need another version.
     "$cellsh" bank open "$output" "$folder/old" > "$folder/log"
-    if ! diff -r "$folder/old/bin" "$new/bin" > "$folder/log"; then
+    mkdir -p "$folder/old/rules"
+    if ! { diff -r "$folder/old/bin" "$new/bin" && diff -r "$folder/old/rules" "$new/rules"; } > "$folder/log"; then
         echo "$output holds older programs. Give a new version, as in: make root VERSION=1.0.0" >&2
         exit 1
     fi

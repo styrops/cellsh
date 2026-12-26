@@ -14,6 +14,7 @@ mod network;
 mod packages;
 mod prompt;
 mod repository;
+mod root;
 mod schedule;
 mod services;
 #[cfg_attr(not(unix), path = "session/none.rs")]

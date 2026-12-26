@@ -1,5 +1,14 @@
 # Installing cellsh
 
+The easiest way is [`dists`](https://github.com/styrops/dists). It builds one file with cellsh and all
+programs, also `nucleus`, an agent, and `kubectl`:
+
+    git clone --recurse-submodules https://github.com/styrops/dists
+    cd dists
+    make install
+
+The rest of this page is for those who only want cellsh, or want to change it.
+
 cellsh is built from its source. That takes a few minutes, and 1.5 GB of disk.
 
 ## What you need
