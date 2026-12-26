@@ -12,9 +12,12 @@ pub trait Io {
     fn read(&mut self, buffer: &mut [u8]) -> usize;
     /// Writes to standard output (1) or standard error (2). False if it failed.
     fn write(&mut self, fd: u32, bytes: &[u8]) -> bool;
+    /// The files of the cell, as they are now for all sessions.
     fn files(&self) -> &Files;
     fn random(&self) -> u32;
     fn is_terminal(&self, fd: u32) -> bool;
+    /// Whether standard input is a file or a pipe, and not a person or nothing.
+    fn has_input(&self) -> bool;
     /// The terminal, if the program both reads from it and writes to it.
     fn terminal(&self) -> Option<&dyn Terminal>;
     /// Whether the program should end now.
@@ -22,22 +25,54 @@ pub trait Io {
     /// Sends a request to the world outside, if it is allowed. The first line
     /// of the head is the method and the address, the others are headers.
     fn send(&self, head: &str, body: &[u8]) -> Result<Box<dyn Answer>, NoAnswer>;
+    /// Starts something else in the same cell.
+    fn start(&self, what: Start) -> Result<Box<dyn Running>, NotStarted>;
+    /// Waits for a key, if those count, or until the other thing is there.
+    /// Tells whether each of them is.
+    fn wait(&self, longest: Duration, keys: bool, other: &mut dyn FnMut() -> bool) -> (bool, bool);
 }
 
-/// The answer to a request.
+/// The answer to a request, which may still be on its way.
 pub trait Answer {
-    /// The status in the first line, then the headers.
-    fn head(&self) -> &str;
+    /// Waits for the status in the first line, then the headers. `None` if
+    /// the other side does not answer.
+    fn head(&mut self) -> Option<&str>;
     /// Reads the body. Zero means the end, and `None` that it was cut off.
     fn read(&mut self, buffer: &mut [u8]) -> Option<usize>;
+    /// Whether there is something new, so that nothing has to wait.
+    fn is_ready(&mut self) -> bool;
+}
+
+pub enum Start<'a> {
+    /// A command line, in a session of its own.
+    Command(&'a str),
+    /// A change to the jobs that programs planned, or a look at them.
+    Jobs(&'a [&'a str]),
+}
+
+/// What a program started. It ends when this is dropped.
+pub trait Running {
+    /// Reads what it wrote, with its errors. Zero means the end.
+    fn read(&mut self, buffer: &mut [u8]) -> usize;
+    fn is_ready(&mut self) -> bool;
+    /// Waits for its end, and gives the exit code.
+    fn status(&mut self) -> i32;
+}
+
+/// Why something was not started.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NotStarted {
+    /// Only a cell that lasts has other sessions.
+    NotHere,
+    /// Something started by something started by something, and so on.
+    TooDeep,
+    Failed,
 }
 
 /// All that a program is told when there is no answer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoAnswer {
     Stopped,
-    /// The other side did not answer.
-    Silent,
     /// The request has no clear meaning.
     Unclear,
 }
@@ -49,8 +84,6 @@ pub trait Terminal {
     /// Whether each key arrives at once, without being shown. False if that
     /// could not be changed.
     fn set_raw(&self, raw: bool) -> bool;
-    /// Waits for a key. True if there is one to read.
-    fn wait(&self, longest: Duration) -> bool;
 }
 
 pub trait Host {
@@ -71,9 +104,18 @@ pub trait Host {
     fn random(&self) -> u32;
     /// Whether a person sits behind standard input (0), output (1) or errors (2).
     fn is_terminal(&self, fd: u32) -> bool;
+    /// Whether standard input is a file or a pipe, and not a person or nothing.
+    fn has_input(&self) -> bool;
     fn terminal(&self) -> Option<&dyn Terminal>;
+    /// Called before a program uses files, so that it sees what other sessions
+    /// did.
+    fn catch_up(&self);
     /// Sends a request for the program at this path. See [`Io::send`].
     fn send(&self, program: &str, head: &str, body: &[u8]) -> Result<Box<dyn Answer>, NoAnswer>;
+    /// See [`Io::start`].
+    fn start(&self, program: &str, what: Start) -> Result<Box<dyn Running>, NotStarted>;
+    /// See [`Io::wait`]. Keys only count if they are for this program.
+    fn wait(&self, longest: Duration, keys: bool, other: &mut dyn FnMut() -> bool) -> (bool, bool);
     /// Whether the person asked to stop what is running.
     fn interrupted(&self) -> bool;
     /// Lets the person leave while the shell goes on. False if it cannot.

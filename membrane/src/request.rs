@@ -8,7 +8,8 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 
 use crate::json::{Json, shorten};
 
-pub const MAX_BODY: usize = 1024 * 1024;
+/// A long conversation with a language model has some of these.
+pub const MAX_BODY: usize = 4 * 1024 * 1024;
 const MAX_HEAD: usize = 64 * 1024;
 
 /// Headers that say how a request is sent. Those are cellsh's own business.

@@ -3,10 +3,11 @@
 use std::cell::Cell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
+use std::time::Duration;
 
 use crate::ast::*;
 use crate::files::{Content, Files, Found, TOO_LARGE, absolute};
-use crate::host::{Answer, Host, Io, NoAnswer, Stream, Terminal};
+use crate::host::{Answer, Host, Io, NoAnswer, NotStarted, Running, Start, Stream, Terminal};
 use crate::parser::{Parser, is_name};
 use crate::text::{quote, quote_if_needed};
 use crate::variables::{Key, Place, Scope, Value, Variable};
@@ -219,6 +220,7 @@ impl Io for ProgramIo {
     }
 
     fn files(&self) -> &Files {
+        self.host.catch_up();
         &self.files
     }
 
@@ -235,6 +237,14 @@ impl Io for ProgramIo {
         }
     }
 
+    fn has_input(&self) -> bool {
+        match self.streams.first() {
+            Some(Some(Stream::Input)) => self.host.has_input(),
+            Some(Some(Stream::File(_))) => true,
+            _ => false,
+        }
+    }
+
     fn terminal(&self) -> Option<&dyn Terminal> {
         let is_person = self.is_terminal(0) && self.is_terminal(1);
         self.host.terminal().filter(|_| is_person)
@@ -246,6 +256,14 @@ impl Io for ProgramIo {
 
     fn send(&self, head: &str, body: &[u8]) -> Result<Box<dyn Answer>, NoAnswer> {
         self.host.send(&self.program, head, body)
+    }
+
+    fn start(&self, what: Start) -> Result<Box<dyn Running>, NotStarted> {
+        self.host.start(&self.program, what)
+    }
+
+    fn wait(&self, longest: Duration, keys: bool, other: &mut dyn FnMut() -> bool) -> (bool, bool) {
+        self.host.wait(longest, keys && self.terminal().is_some(), other)
     }
 }
 

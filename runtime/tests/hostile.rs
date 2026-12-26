@@ -2,10 +2,11 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
-use cellsh_runtime::{Error, Runtime};
+use cellsh_runtime::{Compiled, Error, Runtime};
 use cellsh_shell::files::Files;
-use cellsh_shell::{Answer, Io, NoAnswer, Terminal};
+use cellsh_shell::{Answer, Io, NoAnswer, NotStarted, Running, Start, Terminal};
 
 #[derive(Default, Clone)]
 struct Recorder(Rc<RefCell<Vec<u8>>>, Files);
@@ -33,12 +34,28 @@ impl Io for Recorder {
         false
     }
 
+    fn has_input(&self) -> bool {
+        false
+    }
+
     fn interrupted(&self) -> bool {
         true
     }
 
     fn terminal(&self) -> Option<&dyn Terminal> {
         None
+    }
+
+    fn start(&self, what: Start) -> Result<Box<dyn Running>, NotStarted> {
+        self.0.borrow_mut().extend(match what {
+            Start::Command(line) => line.as_bytes().to_vec(),
+            Start::Jobs(words) => words.concat().into_bytes(),
+        });
+        Ok(Box::new(Endless))
+    }
+
+    fn wait(&self, _: Duration, _: bool, other: &mut dyn FnMut() -> bool) -> (bool, bool) {
+        (false, other())
     }
 
     fn send(&self, head: &str, body: &[u8]) -> Result<Box<dyn Answer>, NoAnswer> {
@@ -51,8 +68,12 @@ impl Io for Recorder {
 struct Endless;
 
 impl Answer for Endless {
-    fn head(&self) -> &str {
-        "200\na: b"
+    fn head(&mut self) -> Option<&str> {
+        Some("200\na: b")
+    }
+
+    fn is_ready(&mut self) -> bool {
+        true
     }
 
     fn read(&mut self, buffer: &mut [u8]) -> Option<usize> {
@@ -62,7 +83,12 @@ impl Answer for Endless {
 
 fn run(program: &[u8]) -> (Result<i32, Error>, usize) {
     let recorder = Recorder::default();
-    let result = Runtime::new().unwrap().run(program, &["test".into()], &[], Box::new(recorder.clone()));
+    let result = Runtime::new(Compiled::default()).unwrap().run(
+        program,
+        &["test".into()],
+        &[],
+        Box::new(recorder.clone()),
+    );
     let length = recorder.0.borrow().len();
     (result, length)
 }
@@ -84,7 +110,7 @@ fn an_endless_loop_is_stopped() {
 #[test]
 fn a_program_can_be_stopped() {
     let program = wat::parse_str(r#"(module (func (export "_start") (loop br 0)))"#).unwrap();
-    let runtime = Runtime::new().unwrap();
+    let runtime = Runtime::new(Compiled::default()).unwrap();
     let stop = runtime.waker();
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let is_done = std::sync::Arc::clone(&done);
@@ -121,6 +147,20 @@ fn a_program_that_asks_for_more_does_not_start() {
             (func (export "_start")))"#,
     );
     assert_eq!(result, Err(Error::NotAllowed("wasi_snapshot_preview1.sock_accept".into())));
+}
+
+impl Running for Endless {
+    fn read(&mut self, buffer: &mut [u8]) -> usize {
+        buffer.len()
+    }
+
+    fn is_ready(&mut self) -> bool {
+        true
+    }
+
+    fn status(&mut self) -> i32 {
+        3
+    }
 }
 
 /// Opens `name` with the given numbers, and exits with what it is told.
@@ -299,4 +339,83 @@ fn only_so_many_answers_are_open() {
     let Ok(count) = result else { panic!("{result:?}") };
     assert!(count > 50 && count <= 100, "{count}");
     assert_eq!(sent, count as usize * 17);
+}
+
+/// The same with the functions to start something.
+fn start(instructions: &str) -> (Result<i32, Error>, usize) {
+    run_text(&format!(
+        r#"(module
+            (import "cellsh" "command_start" (func $start (param i32 i32 i32) (result i32)))
+            (import "cellsh" "jobs_start" (func $jobs (param i32 i32 i32) (result i32)))
+            (import "cellsh" "command_status" (func $status (param i32 i32) (result i32)))
+            (import "cellsh" "wait" (func $wait (param i32 i32) (result i32)))
+            {WRITE}
+            (data (i32.const 0) "ls")
+            (data (i32.const 32) "\ff\00")
+            (func (export "_start") (local $i i32) (call $exit {instructions})))"#
+    ))
+}
+
+#[test]
+fn only_so_much_runs_at_once() {
+    let one = "(call $start (i32.const 0) (i32.const 2) (i32.const 64))";
+    assert_eq!(start(one), (Ok(0), 2));
+    let count = format!(
+        "(loop $again (result i32)
+            (if (i32.eqz {one}) (then (local.set $i (i32.add (local.get $i) (i32.const 1))) (br $again)))
+            (local.get $i))"
+    );
+    assert_eq!(start(&count), (Ok(4), 8));
+    // Nothing starts if any of it is wrong.
+    for (arguments, error) in [
+        ("(i32.const 65535) (i32.const 2) (i32.const 64)", 21),
+        ("(i32.const 0) (i32.const 2) (i32.const 65533)", 21),
+        ("(i32.const 32) (i32.const 1) (i32.const 64)", 28),
+        ("(i32.const 33) (i32.const 1) (i32.const 64)", 28),
+    ] {
+        for name in ["start", "jobs"] {
+            assert_eq!(start(&format!("(call ${name} {arguments})")), (Ok(error), 0), "{arguments}");
+        }
+    }
+    let after = |more: &str| start(&format!("(drop {one}) {more}")).0;
+    let number = "(i32.load (i32.const 64))";
+    assert_eq!(after(&format!("(call $wait {number} (i32.const 5))")), Ok(2));
+    assert_eq!(after("(call $wait (i32.const -1) (i32.const 5))"), Ok(0));
+    assert_eq!(
+        after(&format!("(drop (call $status {number} (i32.const 68))) (i32.load (i32.const 68))")),
+        Ok(3)
+    );
+    assert_eq!(after(&format!("(call $status {number} (i32.const 65535))")), Ok(21));
+    assert_eq!(after("(call $status (i32.const 3) (i32.const 68))"), Ok(8));
+}
+
+#[test]
+fn a_program_is_compiled_only_once() {
+    let folder = tempfile::tempdir().unwrap();
+    let own = folder.path().join("compiled");
+    let runtime = || Runtime::new(Compiled::new(None, Some(own.clone()))).unwrap();
+    let files = || std::fs::read_dir(&own).unwrap().map(|file| file.unwrap().path()).collect::<Vec<_>>();
+    let program = |code: i32| {
+        let text = format!(
+            r#"(module (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+                (memory (export "memory") 1) (func (export "_start") (call $exit (i32.const {code}))))"#
+        );
+        wat::parse_str(text).unwrap()
+    };
+    let run =
+        |code| runtime().run(&program(code), &["test".into()], &[], Box::new(Recorder::default())).unwrap();
+    assert_eq!(run(3), 3);
+    let first = files();
+    let time = std::fs::metadata(&first[0]).unwrap().modified().unwrap();
+    assert_eq!((run(3), files()), (3, first.clone()));
+    assert_eq!(std::fs::metadata(&first[0]).unwrap().modified().unwrap(), time);
+    // Another program never gets the code of this one.
+    assert_eq!((run(4), run(3), files().len()), (4, 3, 2));
+    // Code of another cellsh is not used, but made anew.
+    std::fs::write(&first[0], "something else").unwrap();
+    assert_eq!(run(3), 3);
+    assert!(std::fs::metadata(&first[0]).unwrap().len() > 100);
+    // What is not a program is not kept.
+    assert!(runtime().compile(b"\0asm").is_err());
+    assert_eq!(files().len(), 2);
 }

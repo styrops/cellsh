@@ -5,7 +5,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
-use cellsh_shell::{Answer, Host, Io, NoAnswer, Shell, Terminal, is_incomplete};
+use cellsh_shell::{Answer, Host, Io, NoAnswer, NotStarted, Running, Shell, Start, Terminal, is_incomplete};
 
 /// Has no programs, and stops a script after a number of steps.
 struct Nothing {
@@ -27,8 +27,18 @@ impl Host for Nothing {
         None
     }
 
+    fn catch_up(&self) {}
+
     fn send(&self, _: &str, _: &str, _: &[u8]) -> Result<Box<dyn Answer>, NoAnswer> {
         Err(NoAnswer::Stopped)
+    }
+
+    fn start(&self, _: &str, _: Start) -> Result<Box<dyn Running>, NotStarted> {
+        Err(NotStarted::NotHere)
+    }
+
+    fn wait(&self, _: Duration, _: bool, _: &mut dyn FnMut() -> bool) -> (bool, bool) {
+        (false, false)
     }
 
     fn run(&self, _: &[u8], _: &[String], _: &[(String, String)], _: Box<dyn Io>) -> Result<i32, String> {
@@ -56,6 +66,10 @@ impl Host for Nothing {
     }
 
     fn is_terminal(&self, _: u32) -> bool {
+        false
+    }
+
+    fn has_input(&self) -> bool {
         false
     }
 

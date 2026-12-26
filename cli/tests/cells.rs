@@ -264,7 +264,23 @@ fn only_cellsh_changes_programs_and_the_log() {
         assert!(shown.contains("[1]"), "{command}: {shown}");
         assert!(shown.contains("Read-only") || shown.contains("busy"), "{command}: {shown}");
     }
-    assert_eq!(test.work("ls /bin | grep -c .; ls /var/log/commands | grep -c ."), "11\n12\n");
+    assert_eq!(test.work("ls /bin | grep -c .; ls /var/log/commands | grep -c ."), "14\n12\n");
+}
+
+#[test]
+fn ripgrep_knows_where_it_is() {
+    let test = Test::new();
+    let make = "mkdir -p m/a; echo 'one HOT' > m/a/x; echo two > m/y; cd m/a; ";
+    for (command, shown) in [
+        ("rg -n -i hot", "x:1:one HOT\n"),
+        ("rg two ..", "../y:two\n"),
+        ("rg hot < /dev/null; echo $?", "1\n"),
+        ("echo 'a hot day' | rg hot", "a hot day\n"),
+        ("rg two < ../y", "two\n"),
+        ("cd /m; rg --files --sort path", "a/x\ny\n"),
+    ] {
+        assert_eq!(test.work(&format!("{make}{command}")), shown, "{command}");
+    }
 }
 
 #[test]
@@ -493,4 +509,54 @@ fn cells_have_plain_names() {
     // A script can have the name of a cell.
     std::fs::write(test.path("work"), "echo script\n").unwrap();
     assert_eq!(test.ok(&["./work"]), "script\n");
+}
+
+#[test]
+fn programs_run_commands_in_the_same_cell() {
+    let test = Test::new();
+    // Each sees at once what the other did, and has the same history.
+    let shown = test.work(
+        "mkdir /w; cd /w; echo outer > a; timeout 20 cat a; echo 'echo $# \"$1\" > b; exit 3' > run
+         timeout 20 ./run 'two  words'; echo $?; cat b",
+    );
+    assert_eq!(shown, "outer\n3\n1 two  words\n");
+    let log = commands(&test.work("cat /var/log/commands/*"));
+    assert!(log.contains(&("cd '/w' && './run' 'two  words'".to_string(), "3".to_string())), "{log:?}");
+    assert_eq!(test.work("timeout 20 cat nothing; echo $?"), "cat: nothing: No such file or directory\n1\n");
+    // What it did until then stays.
+    let start = std::time::Instant::now();
+    test.work("echo 'while :; do echo x >> /n; done' > /loop");
+    assert_eq!(test.work("timeout 0.5 /loop; echo $?; cat /n | head -n 1"), "124\nx\n");
+    assert!(start.elapsed() < std::time::Duration::from_secs(5));
+    assert!(test.ok(&["sessions", "work"]).starts_with("There are no sessions"));
+    test.is_clean();
+
+    let output = test.run(&["-c", "timeout 5 echo x; echo $?"]);
+    assert!(text(&output.stdout) == "125\n" && text(&output.stderr).contains("a cell that lasts"));
+}
+
+#[test]
+fn programs_cannot_start_each_other_without_end() {
+    let test = Test::new();
+    test.work("echo 'timeout 60 /self; echo end' > /self");
+    assert_eq!(test.work("timeout 60 /self"), "timeout: too many programs start each other\nend\nend\nend\n");
+}
+
+#[test]
+fn what_a_program_started_ends_with_it() {
+    let test = Test::new();
+    let mut child = test.command(&["work", "-c", "echo 'while :; do :; done' > /loop; timeout 60 /loop"]);
+    let mut child = child.stdin(Stdio::null()).spawn().unwrap();
+    let sessions = || test.ok(&["sessions", "work"]);
+    let wait = |what: &str, is_there: &dyn Fn() -> bool| {
+        let start = std::time::Instant::now();
+        while !is_there() {
+            assert!(start.elapsed().as_secs() < 10, "{what}: {}", sessions());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    };
+    wait("the start", &|| sessions().contains("'/loop'"));
+    child.kill().unwrap();
+    child.wait().unwrap();
+    wait("the end", &|| sessions().starts_with("There are no sessions"));
 }

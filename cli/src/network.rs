@@ -2,7 +2,7 @@
 
 use std::io::Read;
 use std::net::{IpAddr, Ipv4Addr};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, TryRecvError, sync_channel};
 use std::time::Duration;
 
 use cellsh_membrane::Request;
@@ -19,6 +19,11 @@ use crate::login::Login;
 const MAX_ANSWER: u64 = 64 * 1024 * 1024;
 
 const PART: usize = 64 * 1024;
+
+/// How long to wait for an answer to begin, and for more of it. A language
+/// model may read a long text before it says anything. A program that wants
+/// to give up sooner can.
+const PATIENCE: Duration = Duration::from_mins(10);
 
 /// How often to look whether the person pressed Ctrl-C.
 const LOOK: Duration = Duration::from_millis(50);
@@ -82,13 +87,20 @@ impl Resolver for Finder {
     }
 }
 
-/// An answer, whose body is read while it comes.
-pub struct Reply {
+/// The start of an answer.
+pub struct Head {
     pub status: u16,
     /// Names in small letters.
     pub headers: Vec<(String, String)>,
+}
+
+/// An answer that is on its way, and is read while it comes.
+pub struct Reply {
+    head: Receiver<Result<Head, String>>,
     body: Receiver<Result<Vec<u8>, String>>,
 }
+
+const FAILED: &str = "the request failed";
 
 pub enum Part {
     Data(Vec<u8>),
@@ -108,12 +120,41 @@ fn wait<T>(from: &Receiver<T>, interrupted: &dyn Fn() -> bool) -> Result<Option<
     }
 }
 
+fn part(received: Option<Result<Vec<u8>, String>>) -> Part {
+    match received {
+        Some(Ok(data)) => Part::Data(data),
+        Some(Err(error)) => Part::Cut(error),
+        None => Part::End,
+    }
+}
+
+/// What is there already, or `None` if it has to be waited for.
+fn look<T>(from: &Receiver<T>) -> Option<Option<T>> {
+    match from.try_recv() {
+        Ok(value) => Some(Some(value)),
+        Err(TryRecvError::Disconnected) => Some(None),
+        Err(TryRecvError::Empty) => None,
+    }
+}
+
 impl Reply {
+    /// Waits for the start. It comes only once.
+    pub fn head(&self, interrupted: &dyn Fn() -> bool) -> Result<Head, String> {
+        wait(&self.head, interrupted)?.unwrap_or_else(|| Err(FAILED.to_string()))
+    }
+
+    pub fn try_head(&self) -> Option<Result<Head, String>> {
+        Some(look(&self.head)?.unwrap_or_else(|| Err(FAILED.to_string())))
+    }
+
+    pub fn try_next(&self) -> Option<Part> {
+        look(&self.body).map(part)
+    }
+
     pub fn next(&self, interrupted: &dyn Fn() -> bool) -> Part {
         match wait(&self.body, interrupted) {
-            Ok(Some(Ok(data))) => Part::Data(data),
-            Ok(None) => Part::End,
-            Ok(Some(Err(error))) | Err(error) => Part::Cut(error),
+            Ok(received) => part(received),
+            Err(error) => Part::Cut(error),
         }
     }
 }
@@ -137,8 +178,8 @@ fn agent(local: bool, tls: TlsConfig) -> Agent {
         .timeout_connect(seconds(10))
         .timeout_send_request(seconds(30))
         .timeout_send_body(seconds(60))
-        .timeout_recv_response(seconds(30))
-        .timeout_per_read(seconds(60))
+        .timeout_recv_response(Some(PATIENCE))
+        .timeout_per_read(Some(PATIENCE))
         .build();
     Agent::with_parts(config, DefaultConnector::default(), Finder { local })
 }
@@ -189,15 +230,10 @@ fn read(answer: Response<Body>, parts: &SyncSender<Result<Vec<u8>, String>>) {
     }
 }
 
-/// Sends a request and waits for the start of the answer. `local` is whether
-/// the rule names a machine on a private network.
-pub fn send(
-    request: Request,
-    local: bool,
-    login: Option<Login>,
-    interrupted: &dyn Fn() -> bool,
-) -> Result<Reply, String> {
-    let (head_to, head_from) = sync_channel(1);
+/// Sends a request, and does not wait. `local` is whether the rule names a
+/// machine on a private network.
+pub fn send(request: Request, local: bool, login: Option<Login>) -> Result<Reply, String> {
+    let (head_to, head) = sync_channel(1);
     let (part_to, body) = sync_channel(4);
     // A thread of its own, since a connection cannot be interrupted.
     std::thread::Builder::new()
@@ -208,17 +244,13 @@ pub fn send(
                 let headers = answer.headers().iter();
                 let headers: Vec<_> =
                     headers.map(|(name, value)| (name.to_string(), text(value.as_bytes()))).collect();
-                if head_to.send(Ok((answer.status().as_u16(), headers))).is_ok() {
+                if head_to.send(Ok(Head { status: answer.status().as_u16(), headers })).is_ok() {
                     read(answer, &part_to);
                 }
             }
         })
         .map_err(|error| error.to_string())?;
-    match wait(&head_from, interrupted)? {
-        Some(Ok((status, headers))) => Ok(Reply { status, headers, body }),
-        Some(Err(error)) => Err(error),
-        None => Err("the request failed".to_string()),
-    }
+    Ok(Reply { head, body })
 }
 
 #[cfg(test)]
@@ -262,7 +294,8 @@ mod tests {
         let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("GET http://localhost:{}/", server.local_addr().unwrap().port());
         let request = Request::parse(&url, b"").unwrap();
-        assert_eq!(send(request, false, None, &|| false).err().as_deref(), Some(PRIVATE));
+        let reply = send(request, false, None).unwrap();
+        assert_eq!(reply.head(&|| false).err().as_deref(), Some(PRIVATE));
         server.set_nonblocking(true).unwrap();
         assert!(server.accept().is_err());
     }

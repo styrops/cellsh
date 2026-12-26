@@ -2,12 +2,15 @@
 //! their exported variables, their three standard streams and the files of
 //! their cell.
 //!
-//! The functions defined in [`linker`], [`files`], [`http`] and [`terminal`]
-//! are all a program can reach. A program that asks for anything else does not
+//! The functions defined in [`linker`], [`clock`], [`files`], [`http`],
+//! [`start`] and [`terminal`] are all a program can reach. A program that asks for anything else does not
 //! start.
 
+mod clock;
+mod compiled;
 mod files;
 mod http;
+mod start;
 mod terminal;
 
 use std::cell::RefCell;
@@ -15,9 +18,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
 use cellsh_shell::Io;
+pub use compiled::Compiled;
 use wasmtime::{
-    Caller, Config, Engine, Extern, InstancePre, Linker, Memory, Module, Store, StoreLimits,
-    StoreLimitsBuilder, Trap, UnknownImportError, UpdateDeadline,
+    Caller, Config, Engine, Extern, InstancePre, Linker, Memory, Store, StoreLimits, StoreLimitsBuilder,
+    Trap, UnknownImportError, UpdateDeadline,
 };
 
 /// A few seconds.
@@ -31,7 +35,9 @@ const WASI: &str = "wasi_snapshot_preview1";
 const SUCCESS: i32 = 0;
 const BADF: i32 = 8;
 const FAULT: i32 = 21;
+const INVALID: i32 = 28;
 const IO: i32 = 29;
+const NOT_SUPPORTED: i32 = 58;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
@@ -83,18 +89,19 @@ impl std::error::Error for Exit {}
 pub struct Runtime {
     engine: Engine,
     linker: Linker<State>,
-    /// Programs that are ready to run, so each is only compiled once.
+    compiled: Compiled,
+    /// Programs that are ready to run.
     modules: RefCell<HashMap<Vec<u8>, InstancePre<State>>>,
 }
 
 impl Runtime {
-    pub fn new() -> Result<Self, Error> {
+    pub fn new(compiled: Compiled) -> Result<Self, Error> {
         let mut config = Config::new();
         config.consume_fuel(true);
         config.epoch_interruption(true);
         let engine = Engine::new(&config).map_err(crashed)?;
         let linker = linker(&engine).map_err(crashed)?;
-        Ok(Runtime { engine, linker, modules: RefCell::default() })
+        Ok(Runtime { engine, linker, compiled, modules: RefCell::default() })
     }
 
     /// Makes the program that is running ask whether it is interrupted, when
@@ -104,11 +111,16 @@ impl Runtime {
         move || engine.increment_epoch()
     }
 
+    /// Compiles a program if that was not done before, without running it.
+    pub fn compile(&self, program: &[u8]) -> Result<(), Error> {
+        self.prepare(program).map(|_| ())
+    }
+
     fn prepare(&self, program: &[u8]) -> Result<InstancePre<State>, Error> {
         if let Some(ready) = self.modules.borrow().get(program) {
             return Ok(ready.clone());
         }
-        let module = Module::from_binary(&self.engine, program).map_err(|_| Error::NotAProgram)?;
+        let module = self.compiled.module(&self.engine, program).map_err(|_| Error::NotAProgram)?;
         let ready = self.linker.instantiate_pre(&module).map_err(|error| {
             Error::NotAllowed(match error.downcast_ref::<UnknownImportError>() {
                 Some(import) => format!("{}.{}", import.module(), import.name()),
@@ -195,8 +207,10 @@ fn linker(engine: &Engine) -> wasmtime::Result<Linker<State>> {
         write_texts(&mut caller, texts, pointers, text)
     })?;
     linker.func_wrap(WASI, "random_get", random)?;
+    clock::link(&mut linker)?;
     files::link(&mut linker)?;
     http::link(&mut linker)?;
+    start::link(&mut linker)?;
     terminal::link(&mut linker)?;
     linker.func_wrap(WASI, "proc_exit", |code: i32| -> wasmtime::Result<()> {
         Err(wasmtime::Error::new(Exit(code)))

@@ -403,6 +403,8 @@ name = "cellsh-runtime"
 version = "0.0.1"
 dependencies = [
  "cellsh-shell",
+ "sha2 0.11.3",
+ "tempfile",
  "wasmtime",
  "wat",
 ]

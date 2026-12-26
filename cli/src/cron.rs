@@ -1,6 +1,7 @@
 //! Runs the schedules of all cells. A person writes one in the file
 //! `schedule` of a cell, outside of what the cell sees. It counts after
-//! `cellsh cron apply`, until it is switched off.
+//! `cellsh cron apply`, until it is switched off. The programs in a cell have a
+//! list of their own, which is short. They see and change only that one.
 //!
 //! One process in the background looks at the clock. Each job gets a session
 //! of its own, whose server writes down how it ended.
@@ -24,19 +25,27 @@ use crate::membrane::{Log, fields, milliseconds, number, read, text, text_of};
 use crate::repository::{Files, Result};
 use crate::schedule::{Job, parse};
 use crate::session;
+use crate::started::DEPTH;
 use crate::turn;
 
 pub const USAGE: &str =
     "       cellsh cron check|apply NAME what the schedule of a cell means, and to let it count
        cellsh cron list NAME        the jobs, how they went and when they run next
        cellsh cron now NAME JOB     run a job now, by its number in the list
-       cellsh cron off NAME
+       cellsh cron off NAME         switch it off, with the jobs of programs
+       cellsh cron drop NAME JOB    take away a job that a program planned
        cellsh cron start            run the schedules, in the background
        cellsh cron run              the same, but stay here
        cellsh cron service          a file for systemd, to start with the computer";
 
 /// The file, both as a person writes it and as it counts.
 const SCHEDULE: &str = "schedule";
+
+/// The jobs that programs planned, and their limits. Nobody may be there to
+/// notice that there are more and more.
+const PLANNED: &str = "planned";
+const MAX_PLANNED: usize = 5;
+const PLANNED_WAIT: Duration = Duration::from_mins(10);
 
 /// The folder of a cell for what this writes down.
 const FOLDER: &str = "cron";
@@ -89,9 +98,22 @@ fn is_running() -> Result<bool> {
     Ok(!try_lock(&runner_lock()?)?)
 }
 
-/// The schedule that counts, or `None` if it is off.
-fn applied(cell: &Path) -> Result<Option<Vec<Job>>> {
-    read(&cell.join(applied::FOLDER).join(SCHEDULE))?.map(|text| parse(&text)).transpose()
+fn is_on(cell: &Path) -> bool {
+    [SCHEDULE, PLANNED].iter().any(|name| cell.join(applied::FOLDER).join(name).exists())
+}
+
+fn applied(cell: &Path, name: &str) -> Result<Vec<Job>> {
+    let text = read(&cell.join(applied::FOLDER).join(name))?;
+    Ok(text.map(|text| parse(&text)).transpose()?.unwrap_or_default())
+}
+
+/// The jobs that count, and how many of them are those of the person. They
+/// come first.
+fn all_jobs(cell: &Path) -> Result<(Vec<Job>, usize)> {
+    let mut jobs = applied(cell, SCHEDULE)?;
+    let count = jobs.len();
+    jobs.extend(applied(cell, PLANNED)?);
+    Ok((jobs, count))
 }
 
 /// What a job is called as a session. A command never runs twice at once,
@@ -179,11 +201,11 @@ fn start_job(name: &str, cell: &Path, job: &Job) -> Result<Option<u32>> {
 
 /// Starts what a cell has to do in this minute.
 fn tick(name: &str, cell: &Path, minute: &ZonedDateTime) -> Result<()> {
-    if !cell.join(applied::FOLDER).join(SCHEDULE).exists() {
+    if !is_on(cell) {
         return Ok(());
     }
     let _lock = cell_lock(cell)?;
-    for job in applied(cell)?.unwrap_or_default().iter().filter(|job| job.is_now(minute)) {
+    for job in all_jobs(cell)?.0.iter().filter(|job| job.is_now(minute)) {
         // It is written down, and must not keep the others from running.
         let _ = start_job(name, cell, job);
     }
@@ -221,7 +243,7 @@ fn run(stays: bool) -> Result<()> {
         let Some(minute) = &last else { continue };
         let mut is_needed = stays;
         for (name, cell) in cells::all()? {
-            is_needed |= cell.join(applied::FOLDER).join(SCHEDULE).exists();
+            is_needed |= is_on(&cell);
             if let Err(error) = tick(&name, &cell, minute) {
                 eprintln!("cellsh: {name}: {error}");
             }
@@ -233,7 +255,7 @@ fn run(stays: bool) -> Result<()> {
 }
 
 fn is_any_on() -> Result<bool> {
-    Ok(cells::all()?.iter().any(|(_, cell)| cell.join(applied::FOLDER).join(SCHEDULE).exists()))
+    Ok(cells::all()?.iter().any(|(_, cell)| is_on(cell)))
 }
 
 fn run_in_background() -> Result<()> {
@@ -258,6 +280,8 @@ fn start() -> Result<()> {
     let failed = |error: io::Error| format!("the schedules cannot be run: {error}");
     Command::new(std::env::current_exe().map_err(failed)?)
         .args(["cron", "run", "--background"])
+        // It does not belong to the program that planned something.
+        .env_remove(DEPTH)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -276,10 +300,15 @@ fn start() -> Result<()> {
 /// Switches the schedule of a cell off. False if it was off.
 pub fn off(name: &str, cell: &Path, why: &str) -> Result<bool> {
     let _lock = cell_lock(cell)?;
-    if !cell.join(applied::FOLDER).join(SCHEDULE).exists() {
+    if !is_on(cell) {
         return Ok(false);
     }
-    applied::record(cell, Files::new(), |path| path == SCHEDULE, &format!("{why} {name}"))?;
+    applied::record(
+        cell,
+        Files::new(),
+        |path| path == SCHEDULE || path == PLANNED,
+        &format!("{why} {name}"),
+    )?;
     Ok(true)
 }
 
@@ -336,6 +365,90 @@ fn check(name: &str, apply: bool) -> Result<()> {
     Ok(())
 }
 
+/// Whether a job never runs again sooner than a planned one may.
+fn is_seldom(job: &Job) -> bool {
+    let mut time = ZonedDateTime::now();
+    for count in 0..100 {
+        let Some(next) = job.next(&time) else { break };
+        if count > 0
+            && next.timestamp().as_second() - time.timestamp().as_second() < PLANNED_WAIT.as_secs() as i64
+        {
+            return false;
+        }
+        time = next;
+    }
+    true
+}
+
+fn keep_planned(name: &str, cell: &Path, jobs: &[Job], why: &str) -> Result<()> {
+    let text: String = jobs.iter().map(|job| format!("{} {}\n", job.when, job.command)).collect();
+    let files = if jobs.is_empty() {
+        Files::new()
+    } else {
+        [(PLANNED.to_string(), Rc::new(text.into_bytes()))].into()
+    };
+    applied::record(cell, files, |path| path == PLANNED, &format!("cellsh cron {why} {name}")).map(|_| ())
+}
+
+fn add(name: &str, cell: &Path, when: &str, command: &str) -> Result<()> {
+    let job = parse(&format!("{when} {command}"))?.into_iter().next();
+    let job = job.filter(|job| job.command == command.trim());
+    // Such as with a new line in it, or six parts.
+    let job = job.ok_or("a job needs five parts for its time, and a command in one line")?;
+    let next = job.next(&ZonedDateTime::now()).ok_or("this job never runs, since there is no such day")?;
+    if !is_seldom(&job) {
+        return Err(format!("a job may run every {} at most", duration(PLANNED_WAIT)));
+    }
+    let lock = cell_lock(cell)?;
+    if all_jobs(cell)?.0.iter().any(|other| other.command == job.command) {
+        return Err("there is a job with this command already".to_string());
+    }
+    let mut jobs = applied(cell, PLANNED)?;
+    if jobs.len() >= MAX_PLANNED {
+        return Err(format!("there may be {MAX_PLANNED} jobs at most"));
+    }
+    jobs.push(job);
+    keep_planned(name, cell, &jobs, "add")?;
+    drop(lock);
+    start()?;
+    println!("Runs for the first time {}.", local(&next));
+    Ok(())
+}
+
+/// Takes a planned job away. `before` is how many others come first in the
+/// list that somebody looks at.
+fn drop_job(name: &str, cell: &Path, job: &str, before: usize) -> Result<()> {
+    let _lock = cell_lock(cell)?;
+    let mut jobs = applied(cell, PLANNED)?;
+    let at = job.parse::<usize>().ok().and_then(|number| number.checked_sub(before + 1));
+    let at = at.filter(|at| *at < jobs.len()).ok_or_else(|| format!("no program planned a job {job}"))?;
+    let gone = jobs.remove(at);
+    keep_planned(name, cell, &jobs, "drop")?;
+    println!("Took away: {}", plain(&gone.command));
+    Ok(())
+}
+
+/// What a program in the cell may do. It learns nothing of the machine.
+pub fn for_program(name: &str, words: &[String]) -> Result<()> {
+    let cell = existing(name)?;
+    match words.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["list"] => {
+            let entries = entries(&cell)?;
+            for (count, job) in applied(&cell, PLANNED)?.iter().enumerate() {
+                println!("{:>3}  {}  {}", count + 1, plain(&job.when), plain(&job.command));
+                let last = last(&cell, job, &entries)?.into_iter().map(|(line, _)| line);
+                for line in last.chain([next(job)]) {
+                    println!("     {}", plain(&line));
+                }
+            }
+            Ok(())
+        }
+        ["add", when, command] => add(name, &cell, when, command),
+        ["drop", job] => drop_job(name, &cell, job, 0),
+        _ => Err("a program can only list, add and drop jobs".to_string()),
+    }
+}
+
 fn duration(time: Duration) -> String {
     match time.as_secs() {
         seconds if seconds >= 3600 && seconds.is_multiple_of(3600) => format!("{} h", seconds / 3600),
@@ -344,7 +457,6 @@ fn duration(time: Duration) -> String {
     }
 }
 
-/// How each job went the last time, from the log.
 fn entries(cell: &Path) -> Result<Vec<Json>> {
     let folder = cell.join(FOLDER).join("log");
     let mut days: Vec<PathBuf> =
@@ -358,42 +470,56 @@ fn entries(cell: &Path) -> Result<Vec<Json>> {
     Ok(entries)
 }
 
+/// How a job went the last time, and in which session.
+fn last(cell: &Path, job: &Job, entries: &[Json]) -> Result<Option<(String, Option<u32>)>> {
+    let key = session_name(job);
+    let Some(entry) = entries.iter().rev().find(|entry| text_of(entry, "job") == Some(&key)) else {
+        return Ok(None);
+    };
+    let get = |name| entry.field(name).map(Json::to_string).unwrap_or_default();
+    let time = text_of(entry, "time").and_then(|time| time.parse::<Timestamp>().ok());
+    let time = time.map(|time| local(&time.to_zoned_datetime(TimeZone::system()))).unwrap_or_default();
+    let session = get("session");
+    let is_there = turn::find(cell, &key)?.is_some();
+    let how = match text_of(entry, "what") {
+        Some("started") if is_there => format!("runs in session {session}"),
+        Some("started") => format!("session {session} was cut off"),
+        Some("skipped") => "skipped, since it still ran".to_string(),
+        Some("failed") => format!("did not start: {}", text_of(entry, "reason").unwrap_or_default()),
+        Some("too long") => format!("stopped after {} s, which was too long", get("seconds")),
+        _ if get("status") == "0" => format!("went well, in {} s", get("seconds")),
+        _ => format!("FAILED with {}, after {} s", get("status"), get("seconds")),
+    };
+    Ok(Some((format!("last: {time}  {how}"), session.parse().ok())))
+}
+
+fn next(job: &Job) -> String {
+    format!("next: {}", job.next(&ZonedDateTime::now()).map_or("never".to_string(), |time| local(&time)))
+}
+
 fn list(name: &str) -> Result<()> {
     let cell = existing(name)?;
-    let Some(jobs) = applied(&cell)? else {
+    if !is_on(&cell) {
         println!("The schedule of {name} is off.");
         return Ok(());
-    };
+    }
+    let (jobs, of_person) = all_jobs(&cell)?;
     let entries = entries(&cell)?;
-    let now = ZonedDateTime::now();
     let mut output = io::stdout().lock();
     for (count, job) in jobs.iter().enumerate() {
-        let key = session_name(job);
         let mut lines = vec![format!("{:>3}  {}  {}", count + 1, job.when, job.command)];
-        for entry in entries.iter().rev().filter(|entry| text_of(entry, "job") == Some(&key)).take(1) {
-            let get = |name| entry.field(name).map(Json::to_string).unwrap_or_default();
-            let time = text_of(entry, "time").and_then(|time| time.parse::<Timestamp>().ok());
-            let time =
-                time.map(|time| local(&time.to_zoned_datetime(now.time_zone().clone()))).unwrap_or_default();
-            let session = get("session");
-            let is_there = turn::find(&cell, &key)?.is_some();
-            let how = match text_of(entry, "what") {
-                Some("started") if is_there => format!("runs in session {session}"),
-                Some("started") => format!("session {session} was cut off"),
-                Some("skipped") => "skipped, since it still ran".to_string(),
-                Some("failed") => format!("did not start: {}", text_of(entry, "reason").unwrap_or_default()),
-                Some("too long") => format!("stopped after {} s, which was too long", get("seconds")),
-                _ if get("status") == "0" => format!("went well, in {} s", get("seconds")),
-                _ => format!("FAILED with {}, after {} s", get("status"), get("seconds")),
-            };
-            lines.push(format!("     last: {time}  {how}"));
-            if let Ok(session) = session.parse()
-                && output_file(&cell, session).exists()
+        if count >= of_person {
+            lines.push("     by a program in the cell".to_string());
+        }
+        if let Some((how, session)) = last(&cell, job, &entries)? {
+            lines.push(format!("     {how}"));
+            if let Some(path) =
+                session.map(|session| output_file(&cell, session)).filter(|path| path.exists())
             {
-                lines.push(format!("     output: {}", output_file(&cell, session).display()));
+                lines.push(format!("     output: {}", path.display()));
             }
         }
-        lines.push(format!("     next: {}", job.next(&now).map_or("never".to_string(), |time| local(&time))));
+        lines.push(format!("     {}", next(job)));
         for line in lines {
             if writeln!(output, "{}", plain(&line)).is_err() {
                 return Ok(());
@@ -414,7 +540,10 @@ fn list(name: &str) -> Result<()> {
 
 fn now_command(name: &str, job: &str) -> Result<()> {
     let cell = existing(name)?;
-    let jobs = applied(&cell)?.ok_or_else(|| format!("the schedule of {name} is off"))?;
+    if !is_on(&cell) {
+        return Err(format!("the schedule of {name} is off"));
+    }
+    let (jobs, _) = all_jobs(&cell)?;
     let wanted = job.parse::<usize>().ok().and_then(|number| jobs.get(number.checked_sub(1)?));
     let wanted =
         wanted.ok_or_else(|| format!("there is no job {job}. `cellsh cron list {name}` shows them"))?;
@@ -460,6 +589,10 @@ pub fn command(args: &[&str]) -> Result<()> {
         ["apply", name] => check(name, true),
         ["list", name] => list(name),
         ["now", name, job] => now_command(name, job),
+        ["drop", name, job] => {
+            let cell = existing(name)?;
+            drop_job(name, &cell, job, applied(&cell, SCHEDULE)?.len())
+        }
         ["off", name] => {
             let was_on = off(name, &existing(name)?, "cellsh cron off")?;
             println!("The schedule of {name} {} off.", if was_on { "is" } else { "was" });

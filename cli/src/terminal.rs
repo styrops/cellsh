@@ -20,6 +20,16 @@ mod system {
         usual: RefCell<Option<Termios>>,
     }
 
+    impl Screen {
+        /// Waits for a key. True if there is one to read.
+        pub fn wait(&self, longest: Duration) -> bool {
+            let mut keyboard = [PollFd::from_borrowed_fd(stdin(), PollFlags::IN)];
+            // An interrupted wait only means that there is no key yet.
+            Timespec::try_from(longest)
+                .is_ok_and(|longest| poll(&mut keyboard, Some(&longest)).is_ok_and(|ready| ready > 0))
+        }
+    }
+
     impl cellsh_shell::Terminal for Screen {
         fn size(&self) -> (u16, u16) {
             match tcgetwinsize(stdout()) {
@@ -46,13 +56,6 @@ mod system {
             }
             changed
         }
-
-        fn wait(&self, longest: Duration) -> bool {
-            let mut keyboard = [PollFd::from_borrowed_fd(stdin(), PollFlags::IN)];
-            // An interrupted wait only means that there is no key yet.
-            Timespec::try_from(longest)
-                .is_ok_and(|longest| poll(&mut keyboard, Some(&longest)).is_ok_and(|ready| ready > 0))
-        }
     }
 
     /// Reads what is there, past the buffer of the standard library, which
@@ -71,6 +74,12 @@ mod system {
     #[derive(Default)]
     pub struct Screen;
 
+    impl Screen {
+        pub fn wait(&self, _: Duration) -> bool {
+            true
+        }
+    }
+
     impl cellsh_shell::Terminal for Screen {
         fn size(&self) -> (u16, u16) {
             (80, 24)
@@ -78,10 +87,6 @@ mod system {
 
         fn set_raw(&self, _: bool) -> bool {
             false
-        }
-
-        fn wait(&self, _: Duration) -> bool {
-            true
         }
     }
 
@@ -94,7 +99,6 @@ pub use system::Screen;
 
 /// Waits for input, also from a pipe. Ends when `stop` says so.
 pub fn read(screen: &Screen, buffer: &mut [u8], stop: impl Fn() -> bool) -> usize {
-    use cellsh_shell::Terminal;
     while !screen.wait(PATIENCE) {
         if stop() {
             return 0;

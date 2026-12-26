@@ -153,6 +153,16 @@ for. The program never sees it: if the answer repeats it, cellsh puts `*` there.
 find a secret that the other side sends back in another form, such as encoded. Logins are in
 `~/.local/share/cellsh/logins`, readable for your account and not encrypted.
 
+## What programs can start
+
+A program can run commands in its cell, as a script can. Each gets a session of its own: it starts
+in `/`, has the same rights and rules as if you typed it, is in the log and the history, and shows
+in `cellsh sessions`. It ends with the program that started it. A program can have 4 of them at the
+same time, and they can start others only 3 levels deep. This needs a cell that lasts. What was
+added with `--mount` is not there.
+
+`timeout 10 COMMAND` uses this, and so do agents such as nucleus.
+
 ## Programs by others
 
     cellsh install work tools.bank
@@ -261,7 +271,7 @@ these built-in commands:
 
 These programs come with it, with the usual options of the GNU programs:
 
-    cat echo find grep head ls mkdir rm vi vim wget
+    cat cron echo find grep head ls mkdir rg rm timeout vi vim wget
 
 ## Different from Bash
 
@@ -279,8 +289,12 @@ These programs come with it, with the usual options of the GNU programs:
   the longest.
 - Files have no owner, no permissions and no dates. `ls -t` and `find -newer` still know
   what was changed last, and `ls -l` shows the type and the size.
-- `find` has no `-exec`, since a program cannot
-  start another one. `grep` has no back-references.
+- `cron` is not the one of Linux. It plans a few jobs, see [Schedules](SCHEDULES.md#jobs-of-programs).
+- `timeout` takes seconds and has no options. What the command writes as errors comes with its output.
+- `find` has no `-exec`. `grep` has no back-references.
+- `rg` is ripgrep 16.0.0, with all its options but `--pre`, `--search-zip` and `--pcre2`. It is
+  changed in two places, so that it knows the folder of the shell and whether something is piped
+  to it. See `programs/ripgrep`.
 - `wget` takes an address without `https://` as https, not http. `-q` still shows errors. It
   downloads no whole sites, and has no `-c`, `-r` or `-i`.
 - Programs start in the folder `/` and find the folder of the shell in `PWD`. Programs
@@ -289,19 +303,26 @@ These programs come with it, with the usual options of the GNU programs:
 ## The sandbox
 
 A program can read its arguments, its exported variables and standard input, write to
-standard output and standard error, use the files of its cell, get random numbers, and
-exit. At a terminal it can also ask for its size and for each key as it is pressed, which
-an editor needs. In a cell that lasts it can ask for HTTP requests, see above. That is all the
+standard output and standard error, use the files of its cell, get random numbers, ask what
+time it is, and exit. At a terminal it can also ask for its size and for each key as it is pressed, which
+an editor needs. In a cell that lasts it can ask for HTTP requests, run commands and
+plan jobs, see above. That is all the
 runtime offers. A program that asks for anything else does
 not start.
 
+Programs are WebAssembly, and are compiled to machine code before they run, with the limits below
+built in. That takes up to a tenth of a second for a large program, so it is only done once: the
+result is kept in `~/.local/share/cellsh/compiled`, up to 512 MB of it. Only what cellsh compiled
+itself is used, never something from a package. The folder can be deleted at any time.
+
 | Limit                             | Value                      |
 |-----------------------------------|----------------------------|
-| Instructions for each program run | 20 000 000 000, some seconds. An editor gets them anew for each key |
+| Instructions for each program run | 20 000 000 000, some seconds. A program that waits, such as for a key, gets them anew |
 | Memory for each program           | 64 MiB                     |
 | Size of a file or a pipe          | 64 MiB                     |
 | Open files for each program       | 100                        |
-| Body of a request, and of an answer | 1 MiB and 64 MiB         |
+| Commands that a program runs at the same time | 4              |
+| Body of a request, and of an answer | 4 MiB and 64 MiB         |
 | Memory for the whole of cellsh    | 2 GiB, then it is ended    |
 | Nested calls                      | 1000                       |
 

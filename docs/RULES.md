@@ -302,6 +302,25 @@ If the request was right, change the rule. The usual reasons are:
 - **a number that is sent as a text**, with quotes around it, or the other way around
 - **a redirect**: the machine sent the program on to another address, which needs a rule too
 
+## Rules for an agent and its model
+
+An agent that runs in the cell, such as nucleus, asks its model through the membrane too. Its rules
+are in a file with its name, `nucleus.rules`. This lets it ask one model on one machine, and nothing else:
+
+    site model http://10.0.0.7:8000
+      local
+
+    allow POST model /v1/chat/completions
+      body
+        model "small-model"
+        messages anything
+        tools optional anything
+        stream yes
+        max_tokens whole number 1 to 8192
+
+`messages anything` means that all the agent has read can be sent to that model. So the question
+is not what it may say, but whether you trust who runs the model.
+
 ## Good habits
 
 - **Allow what is needed**, not what might be. Begin with nothing, run the task, look in the log

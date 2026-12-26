@@ -1,7 +1,7 @@
 # Schedules
 
 A cell can run commands by itself, at certain times. You decide when, from outside of the cell. A
-program or an agent in the cell cannot see the schedule or change it.
+program in the cell cannot see the schedule or change it, but can plan a few jobs of its own.
 
 ## A first schedule
 
@@ -51,6 +51,19 @@ of the last 200 sessions is kept.
 Each run is a session of its own. While it runs, you can watch it with `cellsh attach work NUMBER
 --watch`. In the log of the cell its commands are marked with `cron`. `cellsh cron now work 1` runs
 job 1 at once, to try it.
+
+## Jobs of programs
+
+What runs in the cell, such as an agent, can plan jobs too, with the program `cron`:
+
+    cron add '*/30 * * * *' '/check.sh >> /check.log'
+    cron list
+    cron drop 1
+
+They count at once, so they have limits: 5 jobs for a cell, and each at least 10 minutes apart.
+Inside the cell only these can be seen and changed, never yours. In `cellsh cron list work` they
+stand after yours, marked with `by a program in the cell`, and `cellsh cron drop work 3` takes one
+away. `cellsh cron off` and `cellsh stop` end all of them.
 
 ## When something is wrong
 

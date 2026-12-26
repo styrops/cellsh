@@ -3,16 +3,12 @@
 //!
 //! - `terminal_size(at) -> error` writes columns and rows as two u16.
 //! - `terminal_raw(on) -> error` gives the program each key at once.
-//! - `terminal_wait(milliseconds) -> 0 or 1` waits for a key.
-
-use std::time::Duration;
 
 use wasmtime::{Caller, Linker};
 
 use crate::{FAULT, SUCCESS, State, write};
 
 const NOT_A_TERMINAL: i32 = 59;
-const LONGEST_WAIT: u64 = 1000;
 
 /// Leaves the second screen, shows the cursor and forgets the colours.
 const RESET: &[u8] = b"\x1b[?2026l\x1b[?2004l\x1b[?1049l\x1b[?25h\x1b[0 q\x1b[0m";
@@ -33,10 +29,6 @@ pub fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
         }
         caller.data_mut().raw = on;
         SUCCESS
-    })?;
-    linker.func_wrap(MODULE, "terminal_wait", |caller: Caller<'_, State>, milliseconds: u32| {
-        let longest = Duration::from_millis(u64::from(milliseconds).min(LONGEST_WAIT));
-        i32::from(caller.data().io.terminal().is_some_and(|terminal| terminal.wait(longest)))
     })?;
     Ok(())
 }

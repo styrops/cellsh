@@ -7,7 +7,6 @@ mod cell {
     unsafe extern "C" {
         pub fn terminal_size(at: *mut u16) -> i32;
         pub fn terminal_raw(on: u32) -> i32;
-        pub fn terminal_wait(milliseconds: u32) -> i32;
     }
 }
 
@@ -28,10 +27,8 @@ pub fn set_raw(on: bool) -> bool {
 }
 
 /// Waits for a key. True if there is one.
-#[cfg(target_arch = "wasm32")]
 pub fn wait(milliseconds: u32) -> bool {
-    // SAFETY: the function touches no memory.
-    unsafe { cell::terminal_wait(milliseconds) == 1 }
+    cellsh_cell::wait(None, std::time::Duration::from_millis(milliseconds.into())).key
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -41,10 +38,5 @@ pub fn size() -> Option<(usize, usize)> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn set_raw(_: bool) -> bool {
-    false
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn wait(_: u32) -> bool {
     false
 }

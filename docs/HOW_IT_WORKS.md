@@ -21,9 +21,9 @@ in both and compare.
 
 A program is a WebAssembly file. WebAssembly code cannot touch anything by itself. It can only
 call functions that it is given, and cellsh gives it few: read and write files in the cell,
-read what is typed, write to the screen, get random numbers, and ask for an HTTP request. A
-program that wants anything else does not start. Each program also has a limit on memory and on
-how much it may compute.
+read what is typed, write to the screen, get random numbers, ask what time it is, run a command in
+the same cell, and ask for an HTTP request. A program that wants anything else does not start. Each
+program also has a limit on memory and on how much it may compute.
 
 This means that a program does not have to be trusted. The worst it can do is to spoil the
 files in the cell, and those are in the history. It can also send what the rules allow it to.
@@ -100,6 +100,7 @@ cellsh protects against what runs **in** a cell. That depends on:
 | `cli`      | The `cellsh` command: cells, sessions, the network and the screen         |
 | `programs` | The programs, built for WebAssembly                                       |
 | `root`     | Makes a bank with the programs, to start a cell from                      |
+| `sdk`      | Libraries for those who write programs                                    |
 
 `shell`, `membrane` and `bank` do not use the operating system. That keeps the parts that decide
 small and easy to test.
@@ -108,8 +109,8 @@ small and easy to test.
 
 None of this is built yet:
 
-- a way for AI agents to use a cell directly, through MCP
+- a way for agents outside to use a cell, through MCP
 - rules that depend on a measured value, such as the vibration of a machine
-- a kit for writing your own programs
+- a guide for writing your own programs, beside the libraries in `sdk`
 - finding services and equipment by name in a local network, with Eclipse Arrowhead
 - small computers next to the equipment

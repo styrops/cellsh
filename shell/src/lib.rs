@@ -17,7 +17,7 @@ mod variables;
 
 pub use builtins::{BUILTINS, KEYWORDS};
 pub use exec::Shell;
-pub use host::{Answer, Host, Io, NoAnswer, OpenFile, Terminal};
+pub use host::{Answer, Host, Io, NoAnswer, NotStarted, OpenFile, Running, Start, Terminal};
 
 /// Whether more lines are needed to complete what was typed.
 pub fn is_incomplete(text: &str) -> bool {

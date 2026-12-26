@@ -6,7 +6,9 @@ license.workspace = true
 
 [dependencies]
 cellsh-shell = { path = "../shell" }
+sha2 = "0.11"
 wasmtime = { version = "52", default-features = false, features = ["runtime", "cranelift", "parallel-compilation", "std"] }
 
 [dev-dependencies]
+tempfile = "3"
 wat = "1"

@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 
 use crate::applied;
 use crate::login::{Cover, Login};
-use crate::network::{self, Part, Reply};
+use crate::network::{self, Head, Part, Reply};
 use crate::repository::{Result, replace};
 
 /// The folders and files of a cell that belong to this.
@@ -379,11 +379,11 @@ impl Membrane {
         }
         let end = End { log: Rc::clone(&self.log), id };
         let cover = way.login.as_ref().map(Login::cover).unwrap_or_default();
-        match network::send(request, way.local, way.login, &*interrupted) {
+        match network::send(request, way.local, way.login) {
             Ok(reply) => Ok(Box::new(Incoming::new(reply, cover, end, interrupted))),
             Err(error) => {
-                end.write([("error", text(error))]);
-                Err(NoAnswer::Silent)
+                end.write(vec![("error", text(error))]);
+                Err(NoAnswer::Stopped)
             }
         }
     }
@@ -406,21 +406,24 @@ struct End {
 }
 
 impl End {
-    fn write<const N: usize>(&self, more: [(&str, Json); N]) {
+    fn write(&self, more: Vec<(&str, Json)>) {
         let now = milliseconds();
         let mut entry =
             fields([("time", text(date(now / 1000))), ("id", text(&self.id)), ("what", text("answer"))]);
-        if let (Json::Fields(entry), Json::Fields(more)) = (&mut entry, fields(more)) {
-            entry.extend(more);
+        if let Json::Fields(entry) = &mut entry {
+            entry.extend(more.into_iter().map(|(name, value)| (name.to_string(), value)));
         }
         tell(self.log.add(now, &entry));
     }
 }
 
 struct Incoming {
-    head: String,
     reply: Reply,
     cover: Cover,
+    /// The status and the headers, once they are there.
+    head: Option<(u16, String)>,
+    /// Whether the program knows the head.
+    is_told: bool,
     part: Vec<u8>,
     used: usize,
     /// What came so far.
@@ -434,35 +437,76 @@ struct Incoming {
 
 impl Incoming {
     fn new(reply: Reply, cover: Cover, end: End, interrupted: Rc<dyn Fn() -> bool>) -> Self {
-        let mut head = reply.status.to_string();
-        // A cookie is a login, and those do not belong in a cell.
-        for (name, value) in reply.headers.iter().filter(|(name, _)| !name.starts_with("set-cookie")) {
-            head.push_str(&format!("\n{name}: {}", cover.text(value)));
-        }
         let (part, sum) = (Vec::new(), Sha256::new());
-        Incoming { head, reply, cover, part, used: 0, size: 0, sum, over: None, end, interrupted }
+        Incoming {
+            reply,
+            cover,
+            head: None,
+            is_told: false,
+            part,
+            used: 0,
+            size: 0,
+            sum,
+            over: None,
+            end,
+            interrupted,
+        }
+    }
+
+    fn begins(&mut self, found: std::result::Result<Head, String>) {
+        match found {
+            Ok(found) => {
+                let mut head = found.status.to_string();
+                // A cookie is a login, and those do not belong in a cell.
+                for (name, value) in found.headers.iter().filter(|(name, _)| !name.starts_with("set-cookie"))
+                {
+                    head.push_str(&format!("\n{name}: {}", self.cover.text(value)));
+                }
+                self.head = Some((found.status, head));
+            }
+            Err(error) => self.over = Some(Err(error)),
+        }
+    }
+
+    fn goes_on(&mut self, part: Part) {
+        match part {
+            Part::Data(data) => {
+                self.size += data.len() as u64;
+                self.sum.update(&data);
+                (self.part, self.used) = (self.cover.part(data), 0);
+            }
+            Part::End => self.over = Some(Ok(())),
+            Part::Cut(error) => self.over = Some(Err(error)),
+        }
+        if self.over.is_some() {
+            (self.part, self.used) = (self.cover.rest(), 0);
+        }
+    }
+
+    fn needs_head(&self) -> bool {
+        self.head.is_none() && self.over.is_none()
+    }
+
+    fn needs_part(&self) -> bool {
+        self.used == self.part.len() && self.over.is_none()
     }
 }
 
 impl Answer for Incoming {
-    fn head(&self) -> &str {
-        &self.head
+    fn head(&mut self) -> Option<&str> {
+        if self.needs_head() {
+            let found = self.reply.head(&*self.interrupted);
+            self.begins(found);
+        }
+        self.is_told = true;
+        self.head.as_ref().map(|(_, head)| head.as_str())
     }
 
     fn read(&mut self, buffer: &mut [u8]) -> Option<usize> {
-        while self.used == self.part.len() && self.over.is_none() {
-            match self.reply.next(&*self.interrupted) {
-                Part::Data(data) => {
-                    self.size += data.len() as u64;
-                    self.sum.update(&data);
-                    (self.part, self.used) = (self.cover.part(data), 0);
-                }
-                Part::End => self.over = Some(Ok(())),
-                Part::Cut(error) => self.over = Some(Err(error)),
-            }
-            if self.over.is_some() {
-                (self.part, self.used) = (self.cover.rest(), 0);
-            }
+        self.head()?;
+        while self.needs_part() {
+            let part = self.reply.next(&*self.interrupted);
+            self.goes_on(part);
         }
         let rest = &self.part[self.used..];
         if rest.is_empty() && matches!(self.over, Some(Err(_))) {
@@ -473,23 +517,33 @@ impl Answer for Incoming {
         self.used += length;
         Some(length)
     }
+
+    fn is_ready(&mut self) -> bool {
+        if self.needs_head() {
+            let Some(found) = self.reply.try_head() else { return false };
+            self.begins(found);
+        }
+        while self.is_told && self.needs_part() {
+            let Some(part) = self.reply.try_next() else { return false };
+            self.goes_on(part);
+        }
+        true
+    }
 }
 
 impl Drop for Incoming {
     fn drop(&mut self) {
-        let status = number(self.reply.status.into());
-        let size = number(self.size);
-        match self.over.take() {
-            Some(Ok(())) => {
-                let sum = hex(&std::mem::take(&mut self.sum).finalize());
-                self.end.write([("status", status), ("size", size), ("sha256", text(sum))]);
-            }
-            Some(Err(error)) => self.end.write([("status", status), ("size", size), ("error", text(error))]),
-            None => {
-                let error = text("the program did not read all of it");
-                self.end.write([("status", status), ("size", size), ("error", error)]);
-            }
+        let mut more = Vec::new();
+        if let Some((status, _)) = self.head {
+            more.push(("status", number(status.into())));
+            more.push(("size", number(self.size)));
         }
+        more.push(match self.over.take() {
+            Some(Ok(())) => ("sha256", text(hex(&std::mem::take(&mut self.sum).finalize()))),
+            Some(Err(error)) => ("error", text(error)),
+            None => ("error", text("the program did not read all of it")),
+        });
+        self.end.write(more);
     }
 }
 

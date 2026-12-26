@@ -1,0 +1,43 @@
+--- a/crates/core/main.rs
++++ b/crates/core/main.rs
+@@ -41,6 +41,10 @@
+ 
+ /// Then, as it was, then again it will be.
+ fn main() -> ExitCode {
++    // Programs in a cell start in the folder `/`, wherever the shell is.
++    if let Some(folder) = std::env::var_os("PWD") {
++        let _ = std::env::set_current_dir(folder);
++    }
+     match run(flags::parse()) {
+         Ok(code) => code,
+         Err(err) => {
+--- a/crates/core/flags/hiargs.rs
++++ b/crates/core/flags/hiargs.rs
+@@ -1157,7 +1157,7 @@
+         // mode, but there really is no good way to mitigate it. It's just a
+         // consequence of letting the user type 'rg foo' and "guessing" that
+         // they meant to search the CWD.
+-        let is_readable_stdin = grep::cli::is_readable_stdin();
++        let is_readable_stdin = is_readable_stdin();
+         let use_cwd = !is_readable_stdin
+             || state.stdin_consumed
+             || !matches!(low.mode, Mode::Search(_));
+@@ -1656,3 +1656,18 @@
+         msg
+     }
+ }
++
++/// Whether standard input is a file or a pipe. In a cell that is known, but
++/// `grep::cli::is_readable_stdin` always says no there.
++fn is_readable_stdin() -> bool {
++    #[link(wasm_import_module = "wasi_snapshot_preview1")]
++    unsafe extern "C" {
++        fn fd_filestat_get(fd: i32, stat: *mut u64) -> i32;
++    }
++    const CHARACTER_DEVICE: u8 = 2;
++    // The type is the byte after the two first numbers.
++    let mut stat = [0u64; 8];
++    // SAFETY: the function writes 64 bytes, for which there is room.
++    let error = unsafe { fd_filestat_get(0, stat.as_mut_ptr()) };
++    error == 0 && stat[2].to_le_bytes()[0] != CHARACTER_DEVICE
++}

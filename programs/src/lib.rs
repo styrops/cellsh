@@ -20,7 +20,8 @@ pub struct Program {
     pub name: &'static str,
     pub usage: &'static str,
     /// The letters of the options. A colon after one means it has a value,
-    /// and `#` that `-5` is an option of its own.
+    /// `#` that `-5` is an option of its own, and `+` that there are none
+    /// after the first other word.
     pub letters: &'static str,
     /// Longer names for the letters.
     pub names: &'static [(&'static str, char)],
@@ -60,6 +61,10 @@ impl Program {
             }
             let Some(letters) = arg.strip_prefix('-').filter(|letters| !letters.is_empty()) else {
                 args.rest.push(arg);
+                if self.letters.contains('+') {
+                    args.rest.extend(given);
+                    break;
+                }
                 continue;
             };
             if self.letters.contains('#') && letters.bytes().all(|byte| byte.is_ascii_digit()) {
@@ -67,7 +72,7 @@ impl Program {
                 continue;
             }
             for (at, letter) in letters.char_indices() {
-                if !self.letters.contains(letter) || ":#".contains(letter) {
+                if !self.letters.contains(letter) || ":#+".contains(letter) {
                     return Err(self.wrong(&format!("there is no option -{letter}")));
                 }
                 if !self.has_value(letter) {

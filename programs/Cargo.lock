@@ -18,6 +18,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
+name = "cellsh-cell"
+version = "0.0.1"
+
+[[package]]
 name = "cellsh-shell"
 version = "0.0.1"
 dependencies = [
@@ -100,6 +104,7 @@ dependencies = [
 name = "programs"
 version = "0.0.1"
 dependencies = [
+ "cellsh-cell",
  "cellsh-shell",
  "regex",
  "serde_json",

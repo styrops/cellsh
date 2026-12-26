@@ -4,10 +4,13 @@
 use std::collections::BTreeMap;
 
 use cellsh_shell::files::{self, Content, Files, Found, absolute};
-use cellsh_shell::{Answer, OpenFile};
+use cellsh_shell::{Answer, OpenFile, Running};
 use wasmtime::{Caller, Linker};
 
-use crate::{BADF, FAULT, IO, MAX_INSTRUCTIONS, SUCCESS, State, WASI, first_buffer, memory, range, write};
+use crate::{
+    BADF, FAULT, INVALID, IO, MAX_INSTRUCTIONS, NOT_SUPPORTED, SUCCESS, State, WASI, first_buffer, memory,
+    range, write,
+};
 
 /// The number of the root folder.
 const ROOT: u32 = 3;
@@ -16,7 +19,6 @@ const MAX_OPEN: usize = 100;
 const BUSY: i32 = 10;
 const EXISTS: i32 = 20;
 const TOO_LARGE: i32 = 22;
-const INVALID: i32 = 28;
 const IS_A_FOLDER: i32 = 31;
 const TOO_MANY_OPEN: i32 = 33;
 const NOT_FOUND: i32 = 44;
@@ -46,8 +48,10 @@ pub enum Open {
         /// The names in it when the program started to read them.
         names: Vec<String>,
     },
-    /// The body of an answer from outside.
+    /// The answer to a request.
     Answer(Box<dyn Answer>),
+    /// Something else in the cell that the program started.
+    Running(Box<dyn Running>),
 }
 
 pub fn opened() -> BTreeMap<u32, Open> {
@@ -133,10 +137,15 @@ fn read(caller: &mut Program, fd: u32, buffers: u32, count: u32, read_at: u32) -
     let (start, end) = first_buffer(data, buffers, count).ok_or(FAULT)?;
     let buffer = &mut data[start..end];
     let is_raw = fd == 0 && state.raw;
+    if matches!(state.open.get(&fd), Some(Open::File(_))) {
+        // Takes in what other sessions did.
+        state.io.files();
+    }
     let length = match state.open.get_mut(&fd) {
         _ if fd == 0 => state.io.read(buffer),
         Some(Open::File(file)) if file.readable => file.read(buffer),
         Some(Open::Answer(answer)) => answer.read(buffer).ok_or(IO)?,
+        Some(Open::Running(running)) => running.read(buffer),
         Some(Open::Folder { .. }) => return Err(IS_A_FOLDER),
         _ => return Err(BADF),
     };
@@ -152,6 +161,9 @@ fn write_to(caller: &mut Program, fd: u32, buffers: u32, count: u32, written_at:
     let (data, state) = memory.data_and_store_mut(&mut *caller);
     let (start, end) = first_buffer(data, buffers, count).ok_or(FAULT)?;
     let bytes = &data[start..end];
+    if matches!(state.open.get(&fd), Some(Open::File(_))) {
+        state.io.files();
+    }
     match state.open.get(&fd) {
         _ if fd == 1 || fd == 2 => {
             if !state.io.write(fd, bytes) {
@@ -286,7 +298,7 @@ pub fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             _ if is_standard(fd) => (STREAM, false),
             Some(Open::File(file)) => (FILE, file.append),
             Some(Open::Folder { .. }) => (FOLDER, false),
-            Some(Open::Answer(_)) => (STREAM, false),
+            Some(Open::Answer(_) | Open::Running(_)) => (STREAM, false),
             None => return BADF,
         };
         let mut stat = [0xff; 24];
@@ -299,10 +311,11 @@ pub fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
     })?;
     linker.func_wrap(WASI, "fd_filestat_get", |mut caller: Program, fd: u32, at: u32| {
         let stat = match caller.data().open.get(&fd) {
+            _ if fd == 0 && caller.data().io.has_input() => describe(STREAM, None),
             _ if is_standard(fd) => describe(DEVICE, None),
             Some(Open::File(file)) => describe(FILE, Some(&file.content)),
             Some(Open::Folder { .. }) => describe(FOLDER, None),
-            Some(Open::Answer(_)) => describe(STREAM, None),
+            Some(Open::Answer(_) | Open::Running(_)) => describe(STREAM, None),
             None => return BADF,
         };
         code(put(&mut caller, at, &stat))
@@ -365,5 +378,8 @@ pub fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             )
         })?;
     }
+    // There are no links, so nothing is one.
+    linker.func_wrap(WASI, "path_readlink", |_: u32, _: u32, _: u32, _: u32, _: u32, _: u32| INVALID)?;
+    linker.func_wrap(WASI, "fd_fdstat_set_flags", |_: u32, _: u32| NOT_SUPPORTED)?;
     Ok(())
 }

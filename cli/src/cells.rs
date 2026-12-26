@@ -8,6 +8,7 @@ use std::rc::Rc;
 
 use cellsh_bank::{Manifest, Release};
 use cellsh_membrane::{COMMON, Rules, abilities};
+use cellsh_runtime::{Compiled, Runtime};
 use cellsh_shell::files::Files;
 
 use crate::banks::{Access, plain};
@@ -175,6 +176,24 @@ pub fn protect(files: &Files) -> Result<()> {
         files.set_writable(folder, false)?;
     }
     Ok(files.set_writable("/tmp", true)?)
+}
+
+/// What runs the programs. Those that come with cellsh are compiled already.
+pub fn runtime() -> Result<Runtime> {
+    let given = std::env::current_exe().ok().map(|path| path.with_file_name("compiled"));
+    let own = home().ok().map(|home| home.join("compiled"));
+    Runtime::new(Compiled::new(given, own)).map_err(|error| error.to_string())
+}
+
+/// Compiles the programs next to cellsh into a folder, for `make build`.
+pub fn compile(folder: &Path) -> Result<()> {
+    let runtime = Runtime::new(Compiled::new(None, Some(folder.to_path_buf())));
+    let (runtime, files) = (runtime.map_err(|error| error.to_string())?, Files::default());
+    add_programs(&files)?;
+    for (name, program) in files.below("/bin") {
+        runtime.compile(&program.bytes.borrow()).map_err(|error| format!("{name}: {error}"))?;
+    }
+    Ok(())
 }
 
 /// Puts the programs that come with cellsh in `/bin`.
@@ -432,6 +451,11 @@ fn install(name: &str, file: &Path, access: &Access, with_rules: bool) -> Result
     // Nothing is kept that could not be opened again.
     packages::installed(&files)?;
     cell.mount.commit(&message, true)?;
+    let runtime = runtime()?;
+    for (_, program) in files.below("/usr/bin") {
+        // Scripts are not compiled, and what cannot run says so when it is used.
+        let _ = runtime.compile(&program.bytes.borrow());
+    }
     match before {
         Some(before) => println!("{id} {version} takes the place of {}", plain(&before.bank.version)),
         None => println!("Installed {id} {version}"),

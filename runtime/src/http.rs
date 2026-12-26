@@ -3,11 +3,11 @@
 //! outside of the program.
 //!
 //! - `http_send(head, head_length, body, body_length, number_at) -> error`
-//!   sends a request. The head is text: a line with the method and the
-//!   address, then a line for each header. The body of the answer is read
-//!   from the number like a file.
-//! - `http_head(number, at, size, length_at) -> error` writes the status and
-//!   the headers of the answer, a line for each. If `size` is too small it
+//!   sends a request, and does not wait for the answer. The head is text: a
+//!   line with the method and the address, then a line for each header. The
+//!   body of the answer is read from the number like a file.
+//! - `http_head(number, at, size, length_at) -> error` waits for the answer
+//!   and writes its status and headers, a line for each. If `size` is too small it
 //!   writes only the length.
 
 use cellsh_shell::NoAnswer;
@@ -36,7 +36,6 @@ fn send(
     has_room(caller.data())?;
     let answer = caller.data().io.send(head, body).map_err(|reason| match reason {
         NoAnswer::Stopped => STOPPED,
-        NoAnswer::Silent => SILENT,
         NoAnswer::Unclear => UNCLEAR,
     })?;
     let number = insert(caller.data_mut(), Open::Answer(answer))?;
@@ -44,8 +43,8 @@ fn send(
 }
 
 fn head(caller: &mut Caller<'_, State>, fd: u32, at: u32, size: u32, length_at: u32) -> Result<(), i32> {
-    let Some(Open::Answer(answer)) = caller.data().open.get(&fd) else { return Err(BADF) };
-    let head = answer.head().to_string();
+    let Some(Open::Answer(answer)) = caller.data_mut().open.get_mut(&fd) else { return Err(BADF) };
+    let head = answer.head().ok_or(SILENT)?.to_string();
     if head.len() <= size as usize {
         write(caller, at, head.as_bytes()).ok_or(FAULT)?;
     }

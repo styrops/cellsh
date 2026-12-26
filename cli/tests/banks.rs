@@ -364,7 +364,10 @@ fn the_programs_of_cellsh_make_a_root() {
     assert!(made && !shown.contains("new key") && key() == first, "{shown}");
 
     let run = |command: &str| test.ok(&["--root", "root.bank", "--publisher", PUBLISHER, "-c", command]);
-    assert_eq!(run("ls /bin"), "cat\necho\nfind\ngrep\nhead\nls\nmkdir\nrm\nvi\nvim\nwget\n");
+    assert_eq!(
+        run("ls /bin"),
+        "cat\ncron\necho\nfind\ngrep\nhead\nls\nmkdir\nrg\nrm\ntimeout\nvi\nvim\nwget\n"
+    );
     let work =
         "mkdir -p a/b; echo one > a/b/c; cat a/b/c | grep -n one | head -n 1; find a -type f; rm -r a; ls";
     assert_eq!(run(work), "1:one\na/b/c\n");

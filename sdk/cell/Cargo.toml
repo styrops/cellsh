@@ -1,0 +1,9 @@
+[package]
+name = "cellsh-cell"
+version = "0.0.1"
+edition = "2024"
+license = "MIT"
+description = "What a program can do in a cell besides reading and writing files"
+
+# Built for WebAssembly too, so it stays apart from the rest.
+[workspace]

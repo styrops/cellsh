@@ -171,7 +171,7 @@ Refused before any rule is read:
   15 digits
 - paths with `..`, `//`, `\`, or a `%` that is left when it has been decoded
 - addresses with a login, a part after `#`, or a number such as `0x7f000001` as host
-- bodies that are not JSON, a form or plain text in UTF-8, or larger than 1 MiB
+- bodies that are not JSON, a form or plain text in UTF-8, or larger than 4 MiB
 - a body with `GET` or `HEAD`, and the methods `CONNECT` and `TRACE`
 - headers about how a request is sent, such as `Host`, `Content-Length` and
   `Transfer-Encoding`
@@ -188,7 +188,8 @@ The value of a cookie or of `Authorization` is only sent if a rule lists that he
 - Certificates are always checked, against the usual public ones.
 - `Set-Cookie` is removed from answers. An answer has at most 64 MiB.
 - Settings for a proxy on the machine are not used.
-- 10 seconds to connect, 30 to the start of the answer, and 60 without anything new.
+- 10 seconds to connect, 10 minutes to the start of the answer, and 10 without anything new. A
+  language model may read for long before it answers. Ctrl-C ends the wait.
 
 ## The log
 
@@ -202,15 +203,24 @@ Bodies, addresses and headers can hold secrets, so the log should be kept as suc
 
 ## For programs
 
-Two functions in the module `cellsh`:
+Two functions in the module `cellsh`, which `sdk/cell` has for Rust:
 
     http_send(head, head_length, body, body_length, number_at) -> error
     http_head(number, at, size, length_at) -> error
 
 The head is text. The first line is the method and the address, the others are headers. The
-body of the answer is read from the number like a file, while it comes. `http_head` gives the
-status and the headers in the same form. The errors of `http_send` are 1 for stopped, 2 for no
-answer and 3 for a request that is not clear.
+body of the answer is read from the number like a file, while it comes. `http_send` does
+not wait. Its errors are 1 for stopped and 3 for a request that is not clear. `http_head` waits for
+the answer and gives the status and the headers in the same form, or the error 2 if there is none.
+An answer may take 10 minutes to begin. A program that does not want to wait so long can close the
+number.
+
+## Programs that run others
+
+Rules are for a program and not for whoever started it. A program can run commands, so it can also
+run another one that has rules, such as `wget`, and what that sends is judged by the rules for
+`wget`. So the rules for all programs together are what a cell may do. If only one program should be
+able to do something, and the others in the cell are not trusted, use two cells.
 
 ## Packages
 

@@ -16,9 +16,12 @@ mod repository;
 mod schedule;
 #[cfg_attr(not(unix), path = "session/none.rs")]
 mod session;
+mod started;
 mod terminal;
 mod turn;
 
+use rustix::fs::{FileType, fstat};
+use rustix::stdio::stdin;
 use std::alloc::System;
 use std::cell::{Cell, RefCell};
 use std::hash::{BuildHasher, RandomState};
@@ -32,12 +35,13 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use cap::Cap;
 use cellsh_runtime::Runtime;
 use cellsh_shell::files::absolute;
-use cellsh_shell::{Answer, Host, Io, NoAnswer, Shell, Terminal};
+use cellsh_shell::{Answer, Host, Io, NoAnswer, NotStarted, Running, Shell, Start, Terminal};
 
 use banks::Access;
 use log::Log;
 use membrane::Membrane;
 use mount::Mount;
+use started::Started;
 use turn::{Presence, Session, Turn};
 
 const USAGE: &str =
@@ -90,6 +94,7 @@ struct Machine {
 
 /// A cell that other sessions may use too.
 struct Shared {
+    name: String,
     turn: Turn,
     session: Session,
     _presence: Presence,
@@ -100,6 +105,9 @@ const AFTER_FAILURE: Duration = Duration::from_secs(5);
 
 /// A person is told why nothing happens after this time.
 const LONG: Duration = Duration::from_secs(2);
+
+/// How often to look for something that a program waits for.
+const LOOK: Duration = Duration::from_millis(20);
 
 /// The longest text of a command that is kept in a commit.
 const MAX_MESSAGE: usize = 4096;
@@ -152,11 +160,18 @@ impl Machine {
         })
     }
 
-    /// Waits for something, while others work. False if it should end instead.
-    fn wait_for<T>(&self, wait: impl FnOnce() -> T) -> (T, bool) {
+    /// Waits for something, while others work. A program that uses files
+    /// afterwards has to [`Host::catch_up`] first.
+    fn wait_alone<T>(&self, wait: impl FnOnce() -> T) -> T {
         self.waits.set(true);
         let result = wait();
         self.waits.set(false);
+        result
+    }
+
+    /// Waits for something, while others work. False if it should end instead.
+    fn wait_for<T>(&self, wait: impl FnOnce() -> T) -> (T, bool) {
+        let result = self.wait_alone(wait);
         let goes_on = self.hold(|| INTERRUPTED.load(Ordering::Relaxed)).unwrap_or_else(|error| {
             eprintln!("cellsh: {error}");
             false
@@ -228,7 +243,16 @@ impl Host for Machine {
         environment: &[(String, String)],
         io: Box<dyn Io>,
     ) -> Result<i32, String> {
-        self.runtime.run(program, args, environment, io).map_err(|error| error.to_string())
+        let result = self.runtime.run(program, args, environment, io).map_err(|error| error.to_string());
+        self.catch_up();
+        result
+    }
+
+    fn catch_up(&self) {
+        // Others give the turn back soon, also if this one has to end.
+        if let Err(error) = self.hold(|| false) {
+            eprintln!("cellsh: {error}");
+        }
     }
 
     fn read_input(&self, buffer: &mut [u8]) -> usize {
@@ -271,6 +295,11 @@ impl Host for Machine {
         }
     }
 
+    fn has_input(&self) -> bool {
+        // A terminal is a device, and so is `/dev/null`.
+        fstat(stdin()).is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) != FileType::CharacterDevice)
+    }
+
     fn terminal(&self) -> Option<&dyn Terminal> {
         Some(self)
     }
@@ -284,13 +313,40 @@ impl Host for Machine {
         let interrupted = Rc::new(move || machine.upgrade().is_none_or(|machine| machine.interrupted()));
         let membrane = self.membrane.borrow();
         let Some(membrane) = &*membrane else { return Err(NoAnswer::Stopped) };
-        match self.wait_for(|| membrane.send(program, head, body, interrupted)) {
-            (answer, true) => {
-                let machine = Weak::clone(&self.itself);
-                answer.map(|answer| Box::new(Waiting { answer, machine }) as Box<dyn Answer>)
-            }
-            _ => Err(NoAnswer::Silent),
+        let answer = membrane.send(program, head, body, interrupted)?;
+        Ok(Box::new(Waiting { what: answer, machine: Weak::clone(&self.itself) }))
+    }
+
+    fn start(&self, _: &str, what: Start) -> Result<Box<dyn Running>, NotStarted> {
+        let machine = Weak::clone(&self.itself);
+        let interrupted = move || machine.upgrade().is_none_or(|machine| machine.interrupted());
+        let shared = self.shared.borrow();
+        let shared = shared.as_ref().ok_or(NotStarted::NotHere)?;
+        // It should find what this program did so far.
+        if shared.turn.is_held() && !self.save_cell(&self.command.borrow(), false) {
+            return Err(NotStarted::Failed);
         }
+        let started = Started::new(&shared.name, &what, Box::new(interrupted))?;
+        shared.turn.give();
+        Ok(Box::new(Waiting { what: started, machine: Weak::clone(&self.itself) }))
+    }
+
+    fn wait(&self, longest: Duration, keys: bool, other: &mut dyn FnMut() -> bool) -> (bool, bool) {
+        let start = Instant::now();
+        self.wait_alone(|| {
+            loop {
+                let left = longest.saturating_sub(start.elapsed());
+                let ready = other();
+                let time = if ready { Duration::ZERO } else { left.min(LOOK) };
+                let key = keys && self.screen.wait(time);
+                if key || ready || left.is_zero() || self.interrupted() {
+                    return (key, ready);
+                }
+                if !keys {
+                    std::thread::sleep(time);
+                }
+            }
+        })
     }
 
     fn interrupted(&self) -> bool {
@@ -331,22 +387,37 @@ impl Host for Machine {
     }
 }
 
-/// Lets others work while the rest of an answer is on its way.
-struct Waiting {
-    answer: Box<dyn Answer>,
+/// Lets others work while something is on its way.
+struct Waiting<T> {
+    what: T,
     machine: Weak<Machine>,
 }
 
-impl Answer for Waiting {
-    fn head(&self) -> &str {
-        self.answer.head()
+impl Answer for Waiting<Box<dyn Answer>> {
+    fn head(&mut self) -> Option<&str> {
+        self.machine.upgrade()?.wait_alone(|| self.what.head())
     }
 
     fn read(&mut self, buffer: &mut [u8]) -> Option<usize> {
-        match self.machine.upgrade()?.wait_for(|| self.answer.read(buffer)) {
-            (length, true) => length,
-            _ => None,
-        }
+        self.machine.upgrade()?.wait_alone(|| self.what.read(buffer))
+    }
+
+    fn is_ready(&mut self) -> bool {
+        self.what.is_ready()
+    }
+}
+
+impl Running for Waiting<Started> {
+    fn read(&mut self, buffer: &mut [u8]) -> usize {
+        self.machine.upgrade().map_or(0, |machine| machine.wait_alone(|| self.what.read(buffer)))
+    }
+
+    fn is_ready(&mut self) -> bool {
+        self.what.is_ready()
+    }
+
+    fn status(&mut self) -> i32 {
+        self.machine.upgrade().map_or(130, |machine| machine.wait_alone(|| self.what.status()))
     }
 }
 
@@ -357,22 +428,6 @@ impl Terminal for Machine {
 
     fn set_raw(&self, raw: bool) -> bool {
         self.screen.set_raw(raw)
-    }
-
-    fn wait(&self, longest: Duration) -> bool {
-        let start = Instant::now();
-        let wait = || {
-            loop {
-                let left = longest.saturating_sub(start.elapsed());
-                if self.screen.wait(left.min(terminal::PATIENCE)) {
-                    return true;
-                }
-                if left.is_zero() || self.interrupted() {
-                    return false;
-                }
-            }
-        };
-        self.wait_for(wait) == (true, true)
     }
 }
 
@@ -392,6 +447,7 @@ fn main() -> ExitCode {
 }
 
 fn start() -> Result<i32, String> {
+    started::follow_parent();
     let mut args = Vec::new();
     for arg in std::env::args_os().skip(1) {
         args.push(arg.into_string().map_err(|_| "arguments must be valid text")?);
@@ -404,6 +460,16 @@ fn start() -> Result<i32, String> {
     }
     if let Some(result) = cells::command(&args) {
         return result;
+    }
+    if let [flag, cell, words @ ..] = args.as_slice()
+        && flag == started::JOBS
+    {
+        return cron::for_program(cell, words).map(|()| 0);
+    }
+    if let [flag, folder] = args.as_slice()
+        && flag == "--compile"
+    {
+        return cells::compile(folder.as_ref()).map(|()| 0);
     }
     if let [flag, cell, number, columns, rows, limit, rest @ ..] = args.as_slice()
         && flag == "--serve"
@@ -517,7 +583,7 @@ fn start() -> Result<i32, String> {
 }
 
 fn new_cell(setup: &Setup) -> Result<(Shell, Rc<Machine>), String> {
-    let runtime = Runtime::new().map_err(|error| error.to_string())?;
+    let runtime = cells::runtime()?;
     let machine = Rc::new_cyclic(|itself| Machine {
         runtime,
         screen: terminal::Screen::default(),
@@ -576,7 +642,12 @@ fn new_cell(setup: &Setup) -> Result<(Shell, Rc<Machine>), String> {
         let cell = cells::Cell::session(folder, &shell.files, &mounts, &stop)
             .map_err(|error| format!("{name}: {error}"))?;
         *machine.log.borrow_mut() = Some(Log::new(&shell.files, &cell.tree, number));
-        machine.shared.replace(Some(Shared { turn: cell.turn, session, _presence: cell.presence }));
+        machine.shared.replace(Some(Shared {
+            name: name.clone(),
+            turn: cell.turn,
+            session,
+            _presence: cell.presence,
+        }));
         machine.membrane.replace(Some(Membrane::new(folder, cell.packages, number)));
         machine.mounts.borrow_mut().push(cell.mount);
         cells::protect(&shell.files)?;

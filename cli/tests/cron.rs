@@ -133,6 +133,57 @@ fn a_schedule_is_checked_and_switched_on() {
 }
 
 #[test]
+fn programs_have_a_short_list_of_their_own() {
+    let test = Test::new();
+    let cron = |words: &str| {
+        let output = test.run(&["work", "-c", &format!("cron {words}")]);
+        (output.status.success(), text(&output.stdout) + &text(&output.stderr))
+    };
+    let refused = |words: &str| {
+        let (went_well, shown) = cron(words);
+        assert!(!went_well, "{words}: {shown}");
+        shown
+    };
+    for often in ["* * * * *", "*/9 * * * *", "0,5 6 * * *", "0 0 * * * *"] {
+        refused(&format!("add '{often}' /a.sh"));
+    }
+    assert!(refused("add '*/5 * * * *' /a.sh").contains("every 10 min at most"));
+    refused("add '0 6 * * *' $'/a.sh\\n* * * * * /b.sh'");
+    assert!(test.list().contains("is off"));
+    assert_eq!(cron("list"), (true, String::new()));
+
+    // It counts at once, also without a schedule by the person.
+    assert!(cron("add '*/10 * * * *' 'echo it # ran'").1.contains("first time"));
+    assert!(refused("add '0 6 * * *' 'echo it # ran'").contains("already"));
+    test.write("0 6 * * * echo person\n");
+    test.ok(&["cron", "apply", "work"]);
+    let list = test.list();
+    assert!(list.contains("  1  0 6 * * *  echo person\n     next:"), "{list}");
+    assert!(list.contains("  2  */10 * * * *  echo it # ran\n     by a program in the cell"), "{list}");
+    test.ok(&["cron", "now", "work", "2"]);
+    wait("the job", 10, || test.list().contains("went well"));
+    // In the cell there are neither the person's jobs nor places outside.
+    let list = cron("list").1;
+    assert!(list.contains("  1  */10") && list.contains("went well"), "{list}");
+    assert!(!list.contains("person") && !list.contains("output"), "{list}");
+
+    for number in 0..4 {
+        assert!(cron(&format!("add @daily 'echo {number}'")).0);
+    }
+    assert!(refused("add @daily 'echo 5'").contains("5 jobs at most"));
+    assert!(refused("drop 6").contains("no program planned a job 6"));
+    assert!(test.fails(&["cron", "drop", "work", "1"]).contains("no program planned"));
+    assert!(cron("drop 1").1.contains("echo it"));
+    assert!(test.ok(&["cron", "drop", "work", "2"]).contains("echo 0"));
+    let list = test.list();
+    assert!(!list.contains("echo 0") && list.contains("echo person") && list.contains("echo 3"), "{list}");
+    assert!(test.git(&["log", "--format=%s"]).starts_with("cellsh cron drop work\n"));
+    // What stops the person's jobs stops these too.
+    test.ok(&["stop", "work"]);
+    assert!(test.list().contains("is off"));
+}
+
+#[test]
 fn a_cell_cannot_see_its_schedule() {
     let test = Test::new();
     test.write("0 6 * * * echo secret-job\n");
