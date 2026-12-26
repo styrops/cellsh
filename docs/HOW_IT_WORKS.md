@@ -2,7 +2,7 @@
 
 ## The parts
 
-![A cell on your computer, with the membrane at its edge](images/parts.svg)
+![A cell on your computer, drawn like a living cell with the membrane at its edge](images/parts.svg)
 
 - **Cell**: a closed space with its own files, rules and history. It lasts until you remove it.
 - **Session**: a shell at work in a cell. A cell can have several at once.

@@ -4,6 +4,8 @@ Cells can talk to each other. One cell can be responsible for a heat pump, anoth
 Kubernetes cluster, and an agent in a third can ask both how they are. Such a group of cells is
 called a **network**. This guide makes one, and then explains how it works.
 
+![Three cells in a network. An agent asks the cells of a heat pump and a cluster, and a setpoint that is too high is stopped at the membrane of the pump](images/network.svg)
+
 So far, all cells of a network have to be on the same computer and belong to the same account.
 Several computers are [planned](#not-built-yet).
 

@@ -37,6 +37,10 @@ A session in a cell, and a chat there with the agent [nucleus](https://github.co
 
 ![Starting a session, leaving it, going back, and asking nucleus which pump needs attention](docs/images/session.gif)
 
+Cells can also ask each other for things, and each keeps its own rights:
+
+![Three cells in a network. An agent asks the cells of a heat pump and a cluster, and a setpoint that is too high is stopped at the membrane of the pump](docs/images/network.svg)
+
 ## Try it
 
 Needs Linux, Rust 1.98 or later, a C compiler, `curl`, `patch` and `make`. [Installing](docs/INSTALL.md)
