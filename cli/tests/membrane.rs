@@ -495,8 +495,36 @@ fn a_package_can_suggest_rules() {
     test.ok(&["remove", "work", "net"]);
     assert!(!std::fs::read_to_string(test.cell("membrane/accepted")).unwrap().contains("fetch"));
     assert!(test.cell("rules/fetch.rules").exists());
-    test.ok(&install);
+    let said = test.ok(&install);
+    let hint = "There is a fetch.rules from before, which does not count now.";
+    assert!(said.contains(hint) && said.contains("cellsh rules apply work"), "{said}");
     test.work("fetch -q HERE/a");
+    assert_eq!(test.arrived(), []);
+    let log = test.log(true);
+    assert!(log.contains("fetch.rules is there, but was not applied: cellsh rules apply work"), "{log}");
+    test.ok(&["rules", "apply", "work"]);
+    assert_eq!(test.work("fetch -qO - HERE/a"), "hello\n");
+
+    // Nothing to say when they count.
+    test.ok(&["bank", "export", "net", "newer.bank", "--version", "1.1.0", "--key", "key"]);
+    let said = test.ok(&["install", "work", "newer.bank"]);
+    assert!(said.contains("takes the place of") && !said.contains("from before"), "{said}");
+}
+
+#[test]
+fn rules_that_were_not_applied_are_mentioned_in_the_log() {
+    let test = Test::new("");
+    let hint = "but was not applied";
+    test.work("wget -q HERE/");
+    let log = test.log(true);
+    assert!(log.contains("there are no rules for /bin/wget") && !log.contains(hint), "{log}");
+
+    test.write("wget", "allow GET HERE/\n");
+    let said = test.work("wget -q HERE/");
+    // Only the person outside is told.
+    assert!(!said.contains("wget.rules"), "{said}");
+    let log = test.log(true);
+    assert!(log.contains("wget.rules is there, but was not applied: cellsh rules apply work"), "{log}");
     assert_eq!(test.arrived(), []);
 }
 

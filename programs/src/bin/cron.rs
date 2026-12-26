@@ -1,9 +1,6 @@
 //! `cron list | add when command | drop job`
 
-use std::io;
 use std::process::ExitCode;
-
-use cellsh_cell::command;
 
 const PROGRAM: programs::Program = programs::Program {
     name: "cron",
@@ -24,16 +21,5 @@ fn main() -> ExitCode {
     if !matches!(words.as_slice(), ["list"] | ["add", _, _] | ["drop", _]) {
         return PROGRAM.wrong("one of the three has to be given");
     }
-    let mut command = match command::jobs(&words) {
-        Ok(command) => command,
-        Err(failure) => {
-            eprintln!("cron: {failure}");
-            return ExitCode::FAILURE;
-        }
-    };
-    if let Err(error) = io::copy(&mut command, &mut io::stdout().lock()) {
-        PROGRAM.report("write error", &error);
-        return ExitCode::FAILURE;
-    }
-    ExitCode::from(command.status() as u8)
+    PROGRAM.ask_cellsh(&words)
 }

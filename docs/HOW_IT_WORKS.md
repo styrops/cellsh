@@ -65,6 +65,7 @@ A cell is an ordinary folder on your computer:
       applied-git/ their history
       membrane/    the rules as cellsh reads them, the log of requests, and counters
       cron/        how the jobs of the schedule went
+      services/    what should run all the time, how it goes, and what it wrote
       network/     the keys of the cell, and what waits in its boxes
 
 ## Sessions

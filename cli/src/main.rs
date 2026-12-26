@@ -15,11 +15,13 @@ mod packages;
 mod prompt;
 mod repository;
 mod schedule;
+mod services;
 #[cfg_attr(not(unix), path = "session/none.rs")]
 mod session;
 mod started;
 mod terminal;
 mod turn;
+mod unit;
 
 use rustix::fs::{FileType, fstat};
 use rustix::stdio::stdin;
@@ -35,7 +37,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use cap::Cap;
 use cellsh_runtime::Runtime;
-use cellsh_shell::files::absolute;
+use cellsh_shell::files::{Found, absolute};
 use cellsh_shell::{Answer, Host, Io, NoAnswer, NotStarted, Running, Shell, Start, Taken, Terminal};
 
 use banks::Access;
@@ -50,6 +52,7 @@ const USAGE: &str =
        cellsh new|list|install|remove|upgrade|rules|log|login|bank|help ...
        cellsh sessions|attach|detach|stop CELL ...
        cellsh cron ...
+       cellsh services ...
        cellsh network ...
 options: --name NAME              call the session so, for `cellsh attach`
          --mount FILE.bank:/PATH  show a bank in the cell, read-only
@@ -85,6 +88,8 @@ struct Machine {
     command: RefCell<String>,
     /// Set while there is nothing to do but wait, for a key or an answer.
     waits: Cell<bool>,
+    /// When its files were saved last.
+    saved: Cell<Instant>,
     /// If terminals can leave this session and come back.
     own: RefCell<Option<session::Own>>,
     itself: Weak<Machine>,
@@ -104,6 +109,10 @@ struct Shared {
 
 /// How long to wait after a failure before others can have the turn again.
 const AFTER_FAILURE: Duration = Duration::from_secs(5);
+
+/// A command that runs for long is saved so often, also if nobody else looks at
+/// the files. More would be lost if the power fails.
+const SAVE_AGAIN: Duration = Duration::from_mins(5);
 
 /// A person is told why nothing happens after this time.
 const LONG: Duration = Duration::from_secs(2);
@@ -140,8 +149,13 @@ impl Machine {
     /// command. What it changed so far is saved first. False if this session
     /// has to end what it does. One that waits does not take the turn back.
     fn pass_on(&self) -> bool {
-        let is_wanted = || self.shared.borrow().as_ref().is_some_and(|shared| shared.turn.is_wanted());
-        if !is_wanted() {
+        let is =
+            |what: fn(&Turn) -> bool| self.shared.borrow().as_ref().is_some_and(|shared| what(&shared.turn));
+        if !is(Turn::is_wanted) {
+            if self.saved.get().elapsed() > SAVE_AGAIN && is(Turn::is_held) {
+                // It says so if that fails, and tries again later.
+                self.save_cell(&self.command.borrow(), false);
+            }
             return true;
         }
         let saved = self.save_cell(&self.command.borrow(), false);
@@ -185,6 +199,7 @@ impl Machine {
     fn save_cell(&self, command: &str, last: bool) -> bool {
         let shared = self.shared.borrow();
         let Some(shared) = &*shared else { return true };
+        self.saved.set(Instant::now());
         let command: String = command.chars().take(MAX_MESSAGE).collect();
         let message = format!("{command}\n\nSession: {}", shared.session.number);
         self.mounts.borrow_mut().first_mut().is_none_or(|cell| cell.save(&message, last))
@@ -203,6 +218,9 @@ impl Machine {
 
     /// The terminal where the command was typed.
     fn who(&self) -> String {
+        if self.shared.borrow().as_ref().is_some_and(|shared| shared.session.is_service()) {
+            return "service".to_string();
+        }
         let who = match &*self.own.borrow() {
             Some(own) => own.who(),
             None => session::terminal_name(),
@@ -339,7 +357,8 @@ impl Host for Machine {
         if shared.turn.is_held() && !self.save_cell(&self.command.borrow(), false) {
             return Err(NotStarted::Failed);
         }
-        let started = Started::new(&shared.name, &what, Box::new(interrupted))?;
+        let chain = self.membrane.borrow().as_ref().map(|membrane| membrane.chain()).unwrap_or_default();
+        let started = Started::new(&shared.name, &what, &chain, Box::new(interrupted))?;
         shared.turn.give();
         Ok(Box::new(Waiting { what: started, machine: Weak::clone(&self.itself) }))
     }
@@ -483,7 +502,16 @@ fn start() -> Result<i32, String> {
     if let [flag, cell, words @ ..] = args.as_slice()
         && flag == started::JOBS
     {
-        return cron::for_program(cell, words).map(|()| 0);
+        return match words.first().map(String::as_str) {
+            Some("systemctl" | "journalctl") => services::for_program(cell, words),
+            Some("cell") => network::for_program(cell, words),
+            _ => cron::for_program(cell, words).map(|()| 0),
+        };
+    }
+    if let [flag, cell, name] = args.as_slice()
+        && flag == services::RUN
+    {
+        return run_service(cell, name);
     }
     if let [flag, folder] = args.as_slice()
         && flag == "--compile"
@@ -591,13 +619,44 @@ fn start() -> Result<i32, String> {
             shell.run_script(&String::from_utf8_lossy(&text))
         }
     };
+    end(&machine, &mut status)?;
+    Ok(status)
+}
+
+fn end(machine: &Machine, status: &mut i32) -> Result<(), String> {
     // What was done while the shell ended.
     machine.hold(|| false)?;
-    if !machine.save("End of the session", true) && status == 0 {
-        status = 1;
+    if !machine.save("End of the session", true) && *status == 0 {
+        *status = 1;
     }
     // If the output is closed there is nobody left to tell.
     let _ = io::stdout().flush();
+    Ok(())
+}
+
+/// Runs a service of a cell until it ends.
+fn run_service(cell: &str, name: &str) -> Result<i32, String> {
+    started::end_with_parent();
+    let folder = cells::existing(cell)?;
+    let unit = services::planned(&folder, name)?;
+    let setup = Setup {
+        cell: Some((cell.to_string(), folder)),
+        name: format!("{name}{}", services::END),
+        ..Setup::default()
+    };
+    let (mut shell, machine) = new_cell(&setup)?;
+    if !matches!(shell.files.find(&unit.folder), Some(Found::Folder)) {
+        return Err(format!("there is no folder {}", unit.folder));
+    }
+    shell.state.folder = absolute("/", &unit.folder);
+    shell.set("PWD", &shell.state.folder.clone()).map_err(|_| "PWD cannot be set")?;
+    for (name, value) in &unit.environment {
+        shell.set(name, value).map_err(|_| format!("{name} cannot be set"))?;
+        shell.variable_mut(name).exported = true;
+    }
+    shell.fatal_code = 127;
+    let mut status = shell.run_script(&unit.command);
+    end(&machine, &mut status)?;
     Ok(status)
 }
 
@@ -613,6 +672,7 @@ fn new_cell(setup: &Setup) -> Result<(Shell, Rc<Machine>), String> {
         shared: RefCell::default(),
         command: RefCell::default(),
         waits: Cell::new(false),
+        saved: Cell::new(Instant::now()),
         own: RefCell::default(),
         itself: Weak::clone(itself),
     });

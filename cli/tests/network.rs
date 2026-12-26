@@ -385,7 +385,7 @@ fn whoever_is_taken_out_is_out_at_once() {
 #[test]
 fn what_another_cell_started_has_fewer_rights() {
     let test = Test::new();
-    let ask = "wget -qO- cell://k8s/status; echo $? >&2; cron add '0 5 * * *' ls >&2; echo 1";
+    let ask = "wget -qO- cell://k8s/status; echo $? >&2; cron add '0 5 * * *' ls >&2; systemctl start a >&2; echo 1";
     let pump = |with: &str| {
         let rule = format!("accept PUT agent /ask\n  reply number\n  run {ask}\n{with}");
         test.rules("pump", "common", &rule);
@@ -401,7 +401,7 @@ fn what_another_cell_started_has_fewer_rights() {
     test.does("agent", send);
     let log = test.log("pump");
     assert!(log.contains("another cell led to this, and its rule has no: with wget"), "{log}");
-    assert!(log.contains("it cannot plan jobs"), "{log}");
+    assert!(log.contains("it cannot plan jobs") && log.contains("it cannot start services"), "{log}");
     pump("  with wget\n");
     test.does("agent", send);
     assert_eq!(test.log("k8s").matches("arrived cell pump").count(), 2, "{}", test.log("k8s"));
@@ -422,7 +422,7 @@ fn a_chain_does_not_come_back() {
     }
     assert_ne!(test.does("agent", "wget -qO- --method PUT cell://pump/go").1, 0);
     let log = test.log("agent");
-    assert!(log.contains("stopped cell k8s  PUT /go\n    it goes back to this cell"), "{log}");
+    assert!(log.contains("stopped cell k8s  PUT /go\n    it goes back to a cell that led to it"), "{log}");
 }
 
 #[test]
@@ -551,4 +551,86 @@ fn a_box_goes_on_when_the_one_that_failed_is_too_old() {
     assert_eq!(test.does("agent", &put("2", "pump/work")).1, 0);
     // Nobody sends or asks anything more.
     test.until("the next one is done", || test.does("pump", "cat /done").0 == "1\n2\n");
+}
+
+#[test]
+fn cells_can_be_asked_in_words() {
+    let test = Test::new();
+    test.ok(&["network", "purpose", "hall-1", "pump", "Heats hall 1"]);
+    assert!(test.ok(&["network", "list"]).contains("Heats hall 1"));
+    for wrong in [["hall-1", "nobody", "x"], ["hall-1", "pump", "a\nb"]] {
+        test.fails(&["network", "purpose", wrong[0], wrong[1], wrong[2]]);
+    }
+    let list = test.does("agent", "cell list").0;
+    let lines: Vec<&str> = list.lines().collect();
+    assert!(lines[0].starts_with("agent  ") && lines[0].ends_with("  (this cell)"), "{list}");
+    assert!(lines[1].starts_with("pump   ") && lines[1].ends_with("  Heats hall 1"), "{list}");
+    let id = lines[1].split_whitespace().nth(1).unwrap().to_string();
+
+    let shown = |cell: &str, command: &str| {
+        let output = test.run(&[cell, "-c", command]);
+        (text(&output.stdout) + &text(&output.stderr), output.status.code().unwrap())
+    };
+    let (error, code) = shown("agent", "cell msg pump hi");
+    assert!(error.contains("rules of this cell do not allow") && code == 1, "{error}");
+    let allow = |cell: &str| {
+        format!("allow PUT cell://{cell}/message\n  body text up to 50\n  reply text up to 50\n")
+    };
+    test.rules("agent", "cell", &(allow("pump") + "\n" + &allow("k8s")));
+    let (error, _) = shown("agent", "cell msg pump hi");
+    assert!(error.contains("pump: it does not accept messages from here"), "{error}");
+    let accept = "accept PUT agent /message\n  body text up to 50\n  reply text up to 50\n";
+    test.rules("pump", "mailbox", accept);
+    test.rules("k8s", "mailbox", accept);
+    let (error, _) = shown("agent", "cell msg pump hi");
+    assert!(error.contains("nobody there answers messages"), "{error}");
+
+    let answers =
+        |cell: &str, answer: &str| test.begins(cell, &format!("mailbox take message '\"{answer}\"'"));
+    let pump = answers("pump", "21 degrees");
+    let word = "it is \"warm\"; $(ls)?";
+    assert_eq!(shown("agent", &format!("cell msg {id} '{word}'")), ("21 degrees\n".to_string(), 0));
+    assert_eq!(
+        text(&pump.wait_with_output().unwrap().stdout),
+        format!("{}\n", r#""it is \"warm\"; $(ls)?""#)
+    );
+
+    // One answers with more than the rules let through, and one with two lines.
+    let children = [answers("pump", &"x".repeat(60)), answers("k8s", r"fine\nreally")];
+    let (all, code) = shown("agent", "cell broadcast hi all cells");
+    assert!(all.contains("k8s: fine\n  really\n") && all.contains("pump: [the rules do not let"), "{all}");
+    assert_eq!(code, 0);
+    for child in children {
+        assert_eq!(text(&child.wait_with_output().unwrap().stdout), "\"hi all cells\"\n");
+    }
+    for wrong in ["cell msg nobody hi", "cell msg agent hi", "cell msg pump", "cell", "cell all"] {
+        assert_ne!(shown("agent", wrong).1, 0, "{wrong}");
+    }
+    test.ok(&["new", "alone"]);
+    let (error, code) = shown("alone", "cell list");
+    assert!(error.contains("this cell is in no network") && code == 1, "{error}");
+}
+
+#[test]
+fn only_what_leads_on_cannot_go_back() {
+    let test = Test::new();
+    let back = "wget -qO- cell://agent/how && wget -qO- --method PUT cell://agent/done; echo '\"sent\"'";
+    let rule = format!("accept PUT agent /ask\n  reply text up to 20\n  run {back}\n  with wget\n");
+    test.rules("pump", "common", &rule);
+    let allow = "allow GET cell://agent/how\n  reply number\n\nallow PUT cell://agent/done\n";
+    test.rules("pump", "wget", allow);
+    test.rules("agent", "wget", "allow PUT cell://pump/ask\n  reply text up to 20\n");
+    test.rules("agent", "mailbox", "accept GET pump /how\n  reply number\n");
+    test.ok(&["agent", "-c", "mailbox set how 5"]);
+    let ask = "wget -qO- --method PUT cell://pump/ask";
+    // What it starts there can send nothing, so this ends here.
+    test.rules("agent", "common", "accept PUT pump /done\n  run echo done >> /done\n");
+    test.does("agent", ask);
+    assert_eq!(test.does("agent", "cat /done").0, "done\n", "{}", test.log("agent"));
+    // This could go on.
+    test.rules("agent", "common", "accept PUT pump /done\n  run echo done >> /done\n  with wget\n");
+    test.does("agent", ask);
+    assert_eq!(test.does("agent", "cat /done").0, "done\n");
+    assert!(test.log("agent").contains("it goes back to a cell that led to it"), "{}", test.log("agent"));
+    assert!(test.log("pump").contains("answered 403: it goes back to a cell"), "{}", test.log("pump"));
 }

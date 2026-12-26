@@ -366,7 +366,7 @@ fn the_programs_of_cellsh_make_a_root() {
     let run = |command: &str| test.ok(&["--root", "root.bank", "--publisher", PUBLISHER, "-c", command]);
     assert_eq!(
         run("ls /bin"),
-        "cat\ncron\necho\nfind\ngrep\nhead\nls\nmailbox\nmkdir\nping\nrg\nrm\ntimeout\nvi\nvim\nwget\n"
+        "cat\ncell\ncron\ndate\necho\nfind\ngrep\nhead\njournalctl\nls\nmailbox\nmkdir\nping\nrg\nrm\nsleep\nsystemctl\ntimeout\nvi\nvim\nwget\n"
     );
     let work =
         "mkdir -p a/b; echo one > a/b/c; cat a/b/c | grep -n one | head -n 1; find a -type f; rm -r a; ls";

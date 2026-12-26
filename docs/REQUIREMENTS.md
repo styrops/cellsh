@@ -67,6 +67,8 @@ cellsh does not replace emergency stops or certified safety functions.
 | U6 | It works without a cloud or an internet connection | Built |
 | U7 | It can run commands at certain times, decided from outside of the cell | Built |
 | U8 | It runs on small computers next to the equipment | Not tried |
+| U9 | Something can run in a cell all the time, also after a restart, and a person can end it from outside | Built. After a restart the process that runs it needs systemd or a command |
+| U10 | Agents in different cells can give each other work, and it cannot go on for ever | Built, for cells on one computer. Tried with one model |
 
 ## Trustworthy
 

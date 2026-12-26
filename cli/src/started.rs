@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 
 use cellsh_shell::{NotStarted, Running, Start};
 
+use crate::network::CHAIN;
+
 /// Tells a session how many programs started each other before it.
 pub const DEPTH: &str = "CELLSH_DEPTH";
 const MAX_DEPTH: u32 = 3;
@@ -29,11 +31,15 @@ fn depth() -> u32 {
 
 /// For a session that a program started: it ends with the one it is for.
 pub fn follow_parent() {
-    #[cfg(target_os = "linux")]
     if depth() > 0 {
-        // Without this it only goes on for longer than anybody needs it.
-        let _ = rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::TERM));
+        end_with_parent();
     }
+}
+
+pub fn end_with_parent() {
+    // Without this it only goes on for longer than anybody needs it.
+    #[cfg(target_os = "linux")]
+    let _ = rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::TERM));
 }
 
 pub struct Started {
@@ -46,17 +52,27 @@ pub struct Started {
 }
 
 impl Started {
-    pub fn new(cell: &str, what: &Start, interrupted: Box<dyn Fn() -> bool>) -> Result<Self, NotStarted> {
+    pub fn new(
+        cell: &str,
+        what: &Start,
+        chain: &[String],
+        interrupted: Box<dyn Fn() -> bool>,
+    ) -> Result<Self, NotStarted> {
         if depth() >= MAX_DEPTH {
             return Err(NotStarted::TooDeep);
         }
-        Self::spawn(cell, what, interrupted).map_err(|error| {
+        Self::spawn(cell, what, chain, interrupted).map_err(|error| {
             eprintln!("cellsh: nothing can be started: {error}");
             NotStarted::Failed
         })
     }
 
-    fn spawn(cell: &str, what: &Start, interrupted: Box<dyn Fn() -> bool>) -> io::Result<Self> {
+    fn spawn(
+        cell: &str,
+        what: &Start,
+        chain: &[String],
+        interrupted: Box<dyn Fn() -> bool>,
+    ) -> io::Result<Self> {
         let (mut from, to) = pipe()?;
         let mut command = Command::new(std::env::current_exe()?);
         match what {
@@ -64,6 +80,8 @@ impl Started {
             Start::Jobs(words) => command.args([JOBS, cell]).args(*words),
         };
         command.env(DEPTH, (depth() + 1).to_string());
+        // What led to the program also led to this.
+        command.env(CHAIN, chain.join(","));
         command.stdin(Stdio::null()).stdout(to.try_clone()?).stderr(to);
         #[cfg(unix)]
         {

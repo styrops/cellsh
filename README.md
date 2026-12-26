@@ -64,6 +64,7 @@ has it step by step.
 - [Writing programs](docs/PROGRAMS.md): your own programs, from a template
 - [Networks](docs/NETWORKS.md): cells that ask each other for things
 - [Schedules](docs/SCHEDULES.md): run commands at certain times
+- [Services](docs/SERVICES.md): let something run all the time
 - [Requirements](docs/REQUIREMENTS.md): what cellsh must do, and how far it has come
 - [Reference](docs/REFERENCE.md): everything in detail
 

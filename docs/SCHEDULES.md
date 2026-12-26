@@ -79,7 +79,7 @@ away. `cellsh cron off` and `cellsh stop` end all of them.
 
 ## After the computer has started again
 
-One process in the background runs the schedules of all your cells. `apply` starts it, but it is
+One process in the background runs the schedules and [services](SERVICES.md) of all your cells. `apply` starts it, but it is
 gone after a restart. With systemd, it can start by itself:
 
     mkdir -p ~/.config/systemd/user

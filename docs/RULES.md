@@ -297,7 +297,8 @@ The program only learns that it is not allowed. You see the reason:
 
 If the request was right, change the rule. The usual reasons are:
 
-- **there are no rules for the program**: the file has the wrong name, or was not applied
+- **there are no rules for the program**: the file has the wrong name, or was not applied. If it only
+  was not applied, the log says so
 - **a field that the rule does not mention**: add it, with `optional` if it is not always there
 - **a number that is sent as a text**, with quotes around it, or the other way around
 - **a redirect**: the machine sent the program on to another address, which needs a rule too

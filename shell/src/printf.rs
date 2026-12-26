@@ -362,8 +362,8 @@ fn float(number: f64, kind: char, precision: usize, alternative: bool) -> String
     if upper { text.to_uppercase() } else { text }
 }
 
-/// For `%(...)T`, always in universal time.
-fn time_text(format: &str, seconds: i64) -> Result<String, String> {
+/// For `%(...)T` and `date`, always in universal time.
+pub fn time_text(format: &str, seconds: i64) -> Result<String, String> {
     const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
     const MONTHS: [&str; 12] = [
         "January",
@@ -403,8 +403,13 @@ fn time_text(format: &str, seconds: i64) -> Result<String, String> {
             out.push(c);
             continue;
         }
+        // `%-d` is a number without anything in front of it.
+        let is_bare = chars.clone().next() == Some('-');
+        if is_bare {
+            chars.next();
+        }
         let Some(kind) = chars.next() else { return Err("`%': invalid time format".to_string()) };
-        out.push_str(&match kind {
+        let text = match kind {
             'Y' => year.to_string(),
             'y' => format!("{:02}", year.rem_euclid(100)),
             'm' => format!("{month:02}"),
@@ -429,6 +434,12 @@ fn time_text(format: &str, seconds: i64) -> Result<String, String> {
             't' => "\t".to_string(),
             '%' => "%".to_string(),
             other => return Err(format!("`%{other}': this time format is not supported yet")),
+        };
+        let bare = text.trim_start_matches(['0', ' ']);
+        out.push_str(match bare {
+            _ if !is_bare || !"demyHIMS".contains(kind) => &text,
+            "" => "0",
+            bare => bare,
         });
     }
     Ok(out)

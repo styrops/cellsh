@@ -41,6 +41,7 @@ pub const USAGE: &str =
     "       cellsh network new NETWORK [DAYS]         a group of cells that know each other
        cellsh network add NETWORK CELL [NAME]    let a cell in
        cellsh network remove NETWORK NAME        take one out
+       cellsh network purpose NETWORK NAME TEXT  say what it is there for, which the others see
        cellsh network renew NETWORK              let the list count for longer
        cellsh network list [NETWORK]             who is in it
        cellsh network boxes CELL                 what other cells sent, and what waits
@@ -450,6 +451,38 @@ fn remove(network: &str, name: &str) -> Result<()> {
     Ok(())
 }
 
+fn purpose(network: &str, name: &str, purpose: &str) -> Result<()> {
+    let mut network = Network::open(network)?;
+    let member = network.list.members.iter_mut().find(|member| member.name == name);
+    let member = member.ok_or_else(|| format!("there is no {name} in {}", network.name))?;
+    member.purpose = purpose.trim().to_string();
+    network.save()
+}
+
+/// What the program `cell` wants to know: who else is there, for a person or
+/// for a message to all of them. Gives the exit code.
+pub fn for_program(cell: &str, words: &[String]) -> Result<i32> {
+    let words: Vec<&str> = words.iter().map(String::as_str).collect();
+    let is_for_all = match words.as_slice() {
+        ["cell", "list"] => false,
+        ["cell", "all"] => true,
+        _ => return Err("this is not understood".to_string()),
+    };
+    // Each cell that hears it could tell all others again.
+    if is_for_all && std::env::var(CHAIN).is_ok_and(|chain| !chain.is_empty()) {
+        return Err("another cell led to this, so it cannot be sent to all".to_string());
+    }
+    let view = Directory::new(&existing(cell)?).view()?;
+    let mut lines = String::new();
+    for member in &view.list.members {
+        let own = if member.id == view.own.id { "this" } else { "" };
+        lines += &format!("{}\t{}\t{own}\t{}\n", member.name, member.id, member.purpose);
+    }
+    // Whoever asked may be gone.
+    let _ = std::io::stdout().write_all(lines.as_bytes());
+    Ok(0)
+}
+
 fn list(wanted: Option<&str>) -> Result<()> {
     let names = match wanted {
         Some(name) => vec![name.to_string()],
@@ -473,6 +506,9 @@ fn list(wanted: Option<&str>) -> Result<()> {
         let width = list.members.iter().map(|member| member.name.len()).max().unwrap_or(0);
         for member in &list.members {
             println!("  {:<width$}  {}", member.name, member.id);
+            if !member.purpose.is_empty() {
+                println!("  {:<width$}  {}", "", member.purpose);
+            }
         }
     }
     Ok(())
@@ -489,6 +525,7 @@ pub fn command(args: &[&str]) -> Result<()> {
         ["add", network, cell] => add(network, cell, cell),
         ["add", network, cell, name] => add(network, cell, name),
         ["remove", network, name] => remove(network, name),
+        ["purpose", network, name, text] => purpose(network, name, text),
         ["renew", network] => {
             let mut network = Network::open(network)?;
             network.save()?;

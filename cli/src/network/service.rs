@@ -272,15 +272,22 @@ impl Served {
         };
         let mut chain = ask.chain.clone();
         chain.push(member.id.clone());
+        // Cells could set each other to work for ever.
+        let goes_round = if chain.contains(&self.id) {
+            Some("it goes back to a cell that led to it")
+        } else if chain.len() > MAX_CHAIN {
+            Some("too many cells led to it")
+        } else {
+            None
+        };
+        let mut told = "";
         let decided = self.rules.rules().and_then(|(_, rules)| {
-            if chain.contains(&self.id) {
-                return Err("it goes back to this cell, which could go on for ever".to_string());
-            }
-            if chain.len() > MAX_CHAIN {
-                return Err(format!("more than {MAX_CHAIN} cells led to this"));
-            }
             let mut boxes = self.boxes();
             let accept = receive(&rules, &request, &boxes.counters, now)?;
+            if let Some(why) = goes_round.filter(|_| accept.leads_on()) {
+                told = why;
+                return Err(why.to_string());
+            }
             boxes.counters.count(&accept.rule, now);
             let at = rules.accepts.iter().position(|other| std::ptr::eq(other, accept));
             Ok((Arc::clone(&rules), at.unwrap_or_default()))
@@ -293,8 +300,9 @@ impl Served {
                     fields.push(("reason".to_string(), text(reason)));
                 }
                 self.note(&stopped);
-                // The other side learns only that it is not allowed.
-                return connection.send(&Said::Answer(Outcome::new(STOPPED, "")).to_json().to_string());
+                // Otherwise the other side learns only that it is not allowed.
+                let outcome = Outcome::new(STOPPED, told);
+                return connection.send(&Said::Answer(outcome).to_json().to_string());
             }
         };
         let accept = &rules.accepts[at];

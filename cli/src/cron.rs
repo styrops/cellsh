@@ -4,7 +4,8 @@
 //! list of their own, which is short. They see and change only that one.
 //!
 //! One process in the background looks at the clock. Each job gets a session
-//! of its own, whose server writes down how it ended.
+//! of its own, whose server writes down how it ended. The same process looks
+//! after the services.
 
 use std::fs::{self, File, TryLockError};
 use std::io::{self, Write};
@@ -25,6 +26,7 @@ use crate::membrane::{Log, fields, milliseconds, number, read, text, text_of};
 use crate::network;
 use crate::repository::{Files, Result};
 use crate::schedule::{Job, parse};
+use crate::services::{self, Keeper};
 use crate::session;
 use crate::started::DEPTH;
 use crate::turn;
@@ -54,8 +56,9 @@ const FOLDER: &str = "cron";
 /// The output of so many jobs is kept.
 const MAX_OUTPUTS: u32 = 200;
 
-/// How often to look at the clock. It can jump, when the computer has slept.
-const LOOK: Duration = Duration::from_secs(1);
+/// How often to look at the clock and the services. The clock can jump, when
+/// the computer has slept.
+const LOOK: Duration = Duration::from_millis(200);
 
 /// How long a session has to show up after it started.
 const PATIENCE: Duration = Duration::from_secs(3);
@@ -67,7 +70,7 @@ fn at(path: &Path) -> impl Fn(io::Error) -> String + '_ {
     move |error| format!("{}: {error}", path.display())
 }
 
-fn lock(path: &Path) -> Result<File> {
+pub fn lock(path: &Path) -> Result<File> {
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder).map_err(at(folder))?;
     }
@@ -90,12 +93,12 @@ fn cell_lock(cell: &Path) -> Result<File> {
     Ok(file)
 }
 
-/// Held by the process that runs the schedules.
+/// Held by the process that runs the schedules and services.
 fn runner_lock() -> Result<File> {
     lock(&cells::home()?.join("cron.lock"))
 }
 
-fn is_running() -> Result<bool> {
+pub fn is_running() -> Result<bool> {
     Ok(!try_lock(&runner_lock()?)?)
 }
 
@@ -217,12 +220,15 @@ fn begin_of_minute(time: &ZonedDateTime) -> Option<ZonedDateTime> {
     time.with().second(0).subsec_nanosecond(0).build().ok()
 }
 
-/// Runs the schedules until there are none, or for ever if it `stays`.
+/// Runs the schedules and services until there are none, or for ever if it
+/// `stays`.
 /// Minutes that are over, because the computer was off, are left out.
 fn run(stays: bool) -> Result<()> {
     std::env::set_current_dir("/").map_err(at(Path::new("/")))?;
     let mut last = begin_of_minute(&ZonedDateTime::now());
+    let mut keeper = Keeper::default();
     loop {
+        keeper.look(&cells::all()?);
         std::thread::sleep(LOOK);
         // The time zone may have been changed.
         let minute = begin_of_minute(&Timestamp::now().to_zoned_datetime(TimeZone::system()));
@@ -242,9 +248,9 @@ fn run(stays: bool) -> Result<()> {
         }
         last = minute;
         let Some(minute) = &last else { continue };
-        let mut is_needed = stays;
+        let mut is_needed = stays || keeper.is_busy();
         for (name, cell) in cells::all()? {
-            is_needed |= is_on(&cell);
+            is_needed |= is_on(&cell) || services::is_on(&cell);
             if let Err(error) = tick(&name, &cell, minute) {
                 eprintln!("cellsh: {name}: {error}");
             }
@@ -256,7 +262,7 @@ fn run(stays: bool) -> Result<()> {
 }
 
 fn is_any_on() -> Result<bool> {
-    Ok(cells::all()?.iter().any(|(_, cell)| is_on(cell)))
+    Ok(cells::all()?.iter().any(|(_, cell)| is_on(cell) || services::is_on(cell)))
 }
 
 fn run_in_background() -> Result<()> {
@@ -273,8 +279,8 @@ fn run_in_background() -> Result<()> {
     Ok(())
 }
 
-/// Makes sure that somebody runs the schedules.
-fn start() -> Result<()> {
+/// Makes sure that somebody runs the schedules and services.
+pub fn start() -> Result<()> {
     if is_running()? {
         return Ok(());
     }
@@ -606,7 +612,7 @@ pub fn command(args: &[&str]) -> Result<()> {
             println!("The schedule of {name} {} off.", if was_on { "is" } else { "was" });
             Ok(())
         }
-        ["start"] if !is_any_on()? => Err("no cell has a schedule that is on".to_string()),
+        ["start"] if !is_any_on()? => Err("no cell has a schedule or a service that is on".to_string()),
         ["start"] => start(),
         ["run", "--background"] => run_in_background(),
         ["run"] => {
@@ -615,7 +621,7 @@ pub fn command(args: &[&str]) -> Result<()> {
             lock.lock().map_err(|error| error.to_string())?;
             run(true)
         }
-        ["service"] => print_service("Schedules of cellsh", "cron run"),
+        ["service"] => print_service("Schedules and services of cellsh", "cron run"),
         _ => Err(format!("usage:\n{USAGE}")),
     }
 }

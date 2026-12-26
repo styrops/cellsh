@@ -181,7 +181,10 @@ fn get(
     })?;
     let failed = answer.status >= 400;
     if failed {
-        eprintln!("wget: {url}: the server answered {}", answer.status);
+        // Another cell may say why.
+        let why = answer.header("reason").filter(|_| url.starts_with("cell://"));
+        let why = why.map(|why| format!(": {why}")).unwrap_or_default();
+        eprintln!("wget: {url}: the server answered {}{why}", answer.status);
     }
     if args.has('0') {
         if !failed && !args.has('q') {

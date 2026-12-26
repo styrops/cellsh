@@ -13,6 +13,7 @@ use crate::suite::{Identity, is_signed, noise};
 
 const FORMAT: &str = "cellsh-network-1";
 const MAX_MEMBERS: usize = 1000;
+const MAX_PURPOSE: usize = 200;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -20,6 +21,9 @@ pub struct Member {
     pub name: String,
     pub id: String,
     pub suite: u32,
+    /// What it is there for, in the words of the person who signs the list.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub purpose: String,
     pub public_key: String,
     /// For connections. It can change while the ID stays.
     pub exchange_key: String,
@@ -86,6 +90,7 @@ impl Member {
             name: name.to_string(),
             id: identity.id(),
             suite: identity.suite,
+            purpose: String::new(),
             public_key: hex(&identity.public()),
             exchange_key,
             signature: hex(&signature),
@@ -100,6 +105,9 @@ impl Member {
         let wrong = |what: &str| Err(format!("in the list of members, {} {what}", self.name));
         if !is_name(&self.name) {
             return Err("in the list of members, there is a name that is not valid".to_string());
+        }
+        if self.purpose.chars().count() > MAX_PURPOSE || self.purpose.chars().any(char::is_control) {
+            return wrong(&format!("has a purpose that is not one line of at most {MAX_PURPOSE} characters"));
         }
         let public = from_hex(&self.public_key).unwrap_or_default();
         if key::id(&public) != self.id {
@@ -251,6 +259,16 @@ mod tests {
             let mut list = list(&owner);
             change(&mut list);
             assert!(list.sign(&owner, 1000).is_err());
+        }
+    }
+
+    #[test]
+    fn a_purpose_is_one_line() {
+        let owner = identity(ECDSA);
+        for (purpose, is_fine) in [("Pump in hall 1, å", true), ("a\nb", false), (&"x".repeat(201), false)] {
+            let mut list = list(&owner);
+            list.members[0].purpose = purpose.to_string();
+            assert_eq!(list.sign(&owner, 1000).is_ok(), is_fine, "{purpose}");
         }
     }
 

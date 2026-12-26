@@ -18,6 +18,7 @@ mod variables;
 pub use builtins::{BUILTINS, KEYWORDS};
 pub use exec::Shell;
 pub use host::{Answer, Host, Io, NoAnswer, NotStarted, OpenFile, Running, Start, Taken, Terminal};
+pub use printf::time_text;
 
 /// Whether more lines are needed to complete what was typed.
 pub fn is_incomplete(text: &str) -> bool {

@@ -56,7 +56,8 @@ pub fn run(line: &str) -> Result<Command, Failure> {
 }
 
 /// Does something with the jobs that programs planned: `list`, `add` with a
-/// time and a command, or `drop` with a number.
+/// time and a command, or `drop` with a number. With `systemctl` or
+/// `journalctl` first it does what those programs do.
 pub fn jobs(words: &[&str]) -> Result<Command, Failure> {
     if words.iter().any(|word| word.contains('\n')) {
         return Err(Failure::Broken);

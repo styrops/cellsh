@@ -15,6 +15,7 @@ use cellsh_bank::date;
 use crate::banks::now;
 use crate::log;
 use crate::repository::Result;
+use crate::services;
 
 /// How long a session works before it looks whether others wait.
 const SLICE: Duration = Duration::from_millis(20);
@@ -167,6 +168,13 @@ pub struct Info {
     name: String,
 }
 
+impl Info {
+    /// Whether it is a service, which nobody can attach to.
+    pub fn is_service(&self) -> bool {
+        self.name.ends_with(services::END)
+    }
+}
+
 impl std::fmt::Display for Info {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let doing = if self.command.is_empty() { "waits" } else { &self.command };
@@ -212,6 +220,10 @@ impl Session {
         let session = Session { number, path, file, started: date(now()), name: name.to_string() };
         session.runs("");
         Ok(session)
+    }
+
+    pub fn is_service(&self) -> bool {
+        self.name.ends_with(services::END)
     }
 
     /// Tells what it does. This is only to look at, so a failure is no harm.

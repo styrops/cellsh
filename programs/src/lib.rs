@@ -9,6 +9,8 @@ use std::fmt::Display;
 use std::io::{self, IsTerminal, Read, Write};
 use std::process::ExitCode;
 
+use cellsh_cell::command;
+
 /// The arguments of a program, sorted into options and the rest.
 pub struct Args {
     /// Each option by its letter, with its value or an empty text.
@@ -108,6 +110,33 @@ impl Program {
 
     pub fn report(&self, path: &str, error: &io::Error) {
         eprintln!("{}: {path}: {}", self.name, reason(error));
+    }
+
+    /// Lets cellsh do what this program cannot, such as planning a job, and
+    /// shows what it says.
+    pub fn ask_cellsh(&self, words: &[&str]) -> ExitCode {
+        let mut command = match command::jobs(words) {
+            Ok(command) => command,
+            Err(failure) => {
+                eprintln!("{}: {failure}", self.name);
+                return ExitCode::FAILURE;
+            }
+        };
+        let mut buffer = vec![0; 65536];
+        let mut out = io::stdout().lock();
+        loop {
+            match command.read(&mut buffer) {
+                Ok(0) => break,
+                // Somebody may watch what is new.
+                Ok(length) => {
+                    if let Err(error) = out.write_all(&buffer[..length]).and_then(|()| out.flush()) {
+                        return self.cannot_write(&error);
+                    }
+                }
+                Err(error) => return self.cannot_write(&error),
+            }
+        }
+        ExitCode::from(command.status() as u8)
     }
 
     /// Writes out what is left and gives the exit code.

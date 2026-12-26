@@ -148,6 +148,50 @@ not allow is replaced by `null`, so that one sees that something is missing. The
 - `at most 2 per second` in the `accept` limits how many records are sent.
 - If the rules change, or a cell is taken out of the network, streams that this no longer allows end within a second.
 
+## Asking in words
+
+With an agent in each cell, they can also ask each other in words. First say what each cell is there for.
+You do that from outside, so no cell can claim to be something else:
+
+    cellsh network purpose hall-1 pump "Looks after the heat pump in hall 1"
+
+In a cell, the program `cell` shows who is there and sends messages:
+
+    $ cell list
+    agent  87130cc3a1f2  (this cell)
+    pump   590dc1645e09  Looks after the heat pump in hall 1
+    $ cell msg pump "Is everything well? What is the temperature?"
+    All is well. It is 21.4 degrees, and the setpoint is 21.
+    $ cell broadcast "Did anything unusual happen tonight?"
+
+`msg` takes a name or the start of an ID, and waits for the answer. `broadcast` asks all others at the
+same time and shows each answer when it comes.
+
+Somebody has to answer. That is `nucleus serve` as a [service](SERVICES.md), or a program of your own that
+takes what is in the box `message`. As always, both sides have to agree. This is `cell.rules` in `agent`:
+
+    allow PUT cell://pump/message
+      body text up to 4000
+      reply text up to 8000
+
+and this belongs in `nucleus.rules` in `pump`:
+
+    accept PUT agent /message
+      body text up to 4000
+      reply text up to 8000
+      answer within 10 minutes
+      at most 20 per hour
+
+- **The membrane cannot judge a text.** It sees who asks, how long the text is and how often. What the
+  agent in `pump` can do because of it is what the *other* rules of `pump` allow. For equipment, a box
+  such as `/setpoint` with a number from 15 to 25 is safer than words.
+- **Such a rule lets the other cell give work.** nucleus does what it asks if that can be undone, also a script or
+  a service that goes on. So accept messages only from cells that you would let work here.
+- **One at a time.** While the agent answers, others are told that it is busy.
+- **It cannot go on for ever.** At most three cells lead to each other, a question never comes back to a cell
+  that led to it, and a cell that answers cannot send to all.
+- **Each answer uses the model.** So `at most 20 per hour` also limits what it costs.
+
 ## Did it arrive?
 
 For a machine this is the most important question. There are three answers and not two:
@@ -207,8 +251,11 @@ rule names the program:
       run /check.sh
       with wget
 
-It cannot plan jobs with `cron`, and at most three cells can lead to each other. A request that would come back to a cell
-that it has passed is stopped.
+It cannot plan jobs with `cron` or start services.
+
+Cells must not set each other to work for ever. So at most three cells can lead to each other, and a request that
+comes back to a cell that it has passed is stopped. That is only so if something further could come of it there.
+A value that is read, or a `run` without `with`, can send nothing, and is always fine.
 
 ## Is it there?
 
@@ -236,6 +283,7 @@ The cell that asked is told that it is not allowed, and not why.
     cellsh network list                  # all networks, their cells and IDs
     cellsh network add hall-1 Lab_2 lab  # with another name than the cell has
     cellsh network remove hall-1 pump    # out, at once
+    cellsh network purpose hall-1 pump "Heats hall 1"
     cellsh network renew hall-1          # the list counts for 30 days more
 
 Names in a network have small letters, digits and `-`. A cell can be in one network.
@@ -307,5 +355,6 @@ Larger things do not belong in a message. Send where they are instead.
 - cells on several computers
 - a way to reach a cell that is behind a firewall
 - a cell in several networks
+- one rule for all cells of a network, instead of one for each
 - finding a cell by what it can do, instead of by its name
 - keys that are safe against quantum computers

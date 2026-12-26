@@ -292,6 +292,12 @@ impl Rule {
 }
 
 impl Accept {
+    /// Whether something further may be sent because of it. A command without
+    /// `with` can send nothing, and a state is only read.
+    pub fn leads_on(&self) -> bool {
+        self.run.as_ref().map_or(!self.is_state(), |run| !run.with.is_empty())
+    }
+
     /// Whether it only gives what a program in this cell said before.
     pub fn is_state(&self) -> bool {
         self.rule.methods == ["GET"] && self.run.is_none()

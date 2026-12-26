@@ -93,6 +93,15 @@ does not go for a cell that is not kept, or for `-c`.
 
 [Schedules](SCHEDULES.md) explains the lines, and what happens when something goes wrong.
 
+## Services
+
+    cellsh services work            # what runs in the cell all the time
+    cellsh services work log tick   # what one of them wrote
+    cellsh services work off        # end them. `cellsh stop work` does this too
+    cellsh services work on         # let them run again
+
+In the cell, `systemctl` and `journalctl` start and show them. See [Services](SERVICES.md).
+
 ## What may leave a cell
 
 Nothing, until you write a rule. Programs have no network. They can only ask cellsh to send an
@@ -292,7 +301,8 @@ these built-in commands:
 
 These programs come with it, with the usual options of the GNU programs:
 
-    cat cron echo find grep head ls mailbox mkdir ping rg rm timeout vi vim wget
+    cat cell cron date echo find grep head journalctl ls mailbox mkdir ping rg rm sleep
+    systemctl timeout vi vim wget
 
 ## Different from Bash
 
@@ -311,8 +321,11 @@ These programs come with it, with the usual options of the GNU programs:
 - Files have no owner, no permissions and no dates. `ls -t` and `find -newer` still know
   what was changed last, and `ls -l` shows the type and the size.
 - `cron` is not the one of Linux. It plans a few jobs, see [Schedules](SCHEDULES.md#jobs-of-programs).
+- `systemctl` and `journalctl` are for the services of the cell and know the most common commands, see
+  [Services](SERVICES.md).
+- `date` is always in UTC and cannot set the time. `-d` only takes `@SECONDS`.
 - `timeout` takes seconds and has no options. What the command writes as errors comes with its output.
-- `ping` only reaches cells in the same network, and `mailbox` is a program of cellsh.
+- `ping` only reaches cells in the same network, and `cell` and `mailbox` are programs of cellsh.
 - `find` has no `-exec`. `grep` has no back-references.
 - `rg` is ripgrep 16.0.0, with all its options but `--pre`, `--search-zip` and `--pcre2`. It is
   changed in two places, so that it knows the folder of the shell and whether something is piped

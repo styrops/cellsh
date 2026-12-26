@@ -14,17 +14,18 @@ use cellsh_shell::files::Files;
 use crate::banks::{Access, plain};
 use crate::cron;
 use crate::log;
-use crate::membrane::{self, Accepted, RuleFile};
+use crate::membrane::{self, Accepted, RuleFile, draft};
 use crate::mount::Mount;
 use crate::network;
 use crate::packages;
 use crate::repository::{Change, Repository, Result};
+use crate::services;
 use crate::session;
 use crate::turn::{self, Info, Presence, Turn};
 
-const COMMANDS: [&str; 16] = [
+const COMMANDS: [&str; 17] = [
     "attach", "bank", "cron", "detach", "help", "install", "list", "log", "login", "network", "new",
-    "remove", "rules", "sessions", "stop", "upgrade",
+    "remove", "rules", "services", "sessions", "stop", "upgrade",
 ];
 
 const USAGE: &str = "usage: cellsh new NAME              make a cell that lasts
@@ -240,9 +241,10 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
     let result = match (command, names.as_slice()) {
         ("help", []) => {
             println!(
-                "{}\n{USAGE}\n{}\n{}\n{}\n{}",
+                "{}\n{USAGE}\n{}\n{}\n{}\n{}\n{}",
                 crate::USAGE,
                 cron::USAGE,
+                services::USAGE,
                 network::USAGE,
                 crate::login::USAGE,
                 crate::banks::USAGE
@@ -256,6 +258,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
         ("remove", [name, package]) => remove(name, package),
         ("cron", args) => cron::command(args),
         ("network", args) => network::command(args),
+        ("services", args) => services::command(args),
         ("sessions", [name]) => list_sessions(name),
         ("attach", [name]) => return Some(attach(name, None, watches)),
         ("attach", [name, session]) => return Some(attach(name, Some(session), watches)),
@@ -360,8 +363,15 @@ fn packages_in(cell: &Path) -> Result<Vec<Manifest>> {
     folders.into_iter().map(manifest).collect()
 }
 
+/// The sessions that somebody can go to, so not the services.
+fn sessions(cell: &Path) -> Result<Vec<Info>> {
+    let mut sessions = turn::sessions(cell)?;
+    sessions.retain(|session| !session.is_service());
+    Ok(sessions)
+}
+
 fn list_sessions(name: &str) -> Result<()> {
-    let sessions = turn::sessions(&existing(name)?)?;
+    let sessions = sessions(&existing(name)?)?;
     if sessions.is_empty() {
         println!("There are no sessions in {name}.");
     }
@@ -373,6 +383,7 @@ fn list_sessions(name: &str) -> Result<()> {
 
 fn session(name: &str, cell: &Path, session: &str) -> Result<Info> {
     turn::find(cell, session)?
+        .filter(|session| !session.is_service())
         .ok_or_else(|| format!("{name} has no session {session}. `cellsh sessions {name}` shows them"))
 }
 
@@ -380,7 +391,7 @@ fn attach(name: &str, wanted: Option<&str>, watches: bool) -> Result<i32> {
     let cell = existing(name)?;
     let number = match wanted {
         Some(wanted) => session(name, &cell, wanted)?.number,
-        None => match turn::sessions(&cell)?.as_slice() {
+        None => match sessions(&cell)?.as_slice() {
             [] => return Err(format!("there is no session in {name}. `cellsh {name}` starts one")),
             [one] => one.number,
             all => {
@@ -403,12 +414,19 @@ fn stop(name: &str, wanted: Option<&str>) -> Result<()> {
     if wanted.is_none() && cron::off(name, &cell, "cellsh stop")? {
         println!("The schedule is off. To switch it on: cellsh cron apply {name}");
     }
+    let had_services = wanted.is_none() && services::off(&cell)?;
+    if had_services {
+        println!("The services are off. To let them run again: cellsh services {name} on");
+    }
     let sessions = match wanted {
         Some(wanted) => vec![session(name, &cell, wanted)?],
         None => turn::sessions(&cell)?,
     };
     session::stop(&cell, &sessions)?;
-    for session in &sessions {
+    if had_services {
+        services::settle(&cell)?;
+    }
+    for session in sessions.iter().filter(|session| !session.is_service()) {
         println!("Ended session {}", session.number);
     }
     Ok(())
@@ -464,7 +482,29 @@ fn install(name: &str, file: &Path, access: &Access, with_rules: bool) -> Result
         None => println!("Installed {id} {version}"),
     }
     let packages = packages::installed(&files)?;
-    suggested.iter().try_for_each(|(program, text)| suggest(&folder, &packages, program, text, with_rules))
+    for (program, text) in &suggested {
+        suggest(&folder, &packages, program, text, with_rules)?;
+    }
+    packages
+        .iter()
+        .filter(|package| package.bank.id == id)
+        .try_for_each(|package| mention_unused(name, &folder, package))
+}
+
+/// Tells of rules that a person has for the programs of a package, but that do
+/// not count, such as those from before it was removed.
+fn mention_unused(name: &str, cell: &Path, package: &Manifest) -> Result<()> {
+    let accepted = Accepted::load(cell)?;
+    for command in package.files.iter().filter_map(|file| file.path.strip_prefix("bin/")) {
+        let program = membrane::program(command, false, std::slice::from_ref(package));
+        if draft(cell, command).is_file() && !accepted.0.iter().any(|file| file.program == program) {
+            println!(
+                "There is a {command}.rules from before, which does not count now. To look at it, and to use it:\n  \
+                 cellsh rules check {name}\n  cellsh rules apply {name}"
+            );
+        }
+    }
+    Ok(())
 }
 
 /// Asks once for each publisher. One that was named with the command is
@@ -505,10 +545,6 @@ fn agrees(question: &str) -> Result<bool> {
     let mut answer = String::new();
     io::stdin().read_line(&mut answer).map_err(|error| error.to_string())?;
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
-}
-
-fn draft(cell: &Path, command: &str) -> PathBuf {
-    cell.join(membrane::DRAFTS).join(format!("{command}.rules"))
 }
 
 fn write_draft(cell: &Path, command: &str, text: &str) -> Result<()> {

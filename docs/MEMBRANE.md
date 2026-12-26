@@ -260,7 +260,8 @@ able to do something, and the others in the cell are not trusted, use two cells.
 
 A package can suggest rules for its own programs, in `rules/PROGRAM.rules`. `cellsh install`
 shows what they allow and asks. Suggested rules never take the place of rules that are there.
-When a package is removed its rules no longer count, but the file stays.
+When a package is removed its rules no longer count, but the file stays. If you install it again,
+`cellsh install` tells you so, and `cellsh rules apply` lets them count again.
 
 ## Examples of what is stopped
 

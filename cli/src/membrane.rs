@@ -75,6 +75,11 @@ pub fn read(path: &Path) -> Result<Option<String>> {
     }
 }
 
+/// The file in which a person writes the rules for a command.
+pub fn draft(cell: &Path, command: &str) -> PathBuf {
+    cell.join(DRAFTS).join(format!("{command}.rules"))
+}
+
 /// A program and whom it is by.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Program {
@@ -314,6 +319,11 @@ impl Membrane {
         match (file, program) {
             (Some(file), Some(program)) if file.program.as_ref() == Some(&program) => Ok(file.name.clone()),
             (Some(_), _) => Err(format!("the rules for {name} were accepted for a program by somebody else")),
+            (None, Some(_)) if draft(&self.cell, name).is_file() => Err(format!(
+                "there are no rules for {path} that count. {name}.rules is there, but was not applied: \
+                 cellsh rules apply {}",
+                self.cell_name()
+            )),
             _ => Err(format!("there are no rules for {path}")),
         }
     }
@@ -446,7 +456,7 @@ impl Membrane {
             follow: !request.url.query.is_empty(),
             after: 0,
             number,
-            chain: self.chains.all(),
+            chain: self.chain(),
             body: match &request.body {
                 Body::Json(body) => Some(body.clone()),
                 _ => None,
@@ -457,6 +467,11 @@ impl Membrane {
     /// The name of the rules for a program, for what it does with other cells.
     fn own_rules(&self, path: &str) -> Result<String> {
         self.command(&self.rules.rules()?.0, path)
+    }
+
+    /// The cells that led to what happens now.
+    pub fn chain(&self) -> Vec<String> {
+        self.chains.all()
     }
 
     fn cell_name(&self) -> String {
