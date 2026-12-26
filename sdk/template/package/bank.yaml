@@ -1,0 +1,5 @@
+okb_version: "0.4"
+id: belt
+name: belt
+description: Shows and sets the speed of a conveyor belt.
+type: app

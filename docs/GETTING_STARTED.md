@@ -3,17 +3,9 @@
 This takes about ten minutes, and some more the first time you build. You make a cell, work in
 it, leave a session running, and let one program reach one website.
 
-## 1. Build
+## 1. Install
 
-You need Linux, [Rust](https://rustup.rs) 1.98 or later, a C compiler and `make`.
-
-    git clone https://github.com/cellsh/cellsh
-    cd cellsh
-    rustup target add wasm32-wasip1
-    make build
-    export PATH="$PWD/bin:$PATH"
-
-The program is `bin/cellsh`, and it needs the folder `bin/programs` next to it.
+Follow [Installing cellsh](INSTALL.md), until `cellsh` works in your terminal.
 
 ## 2. Make a cell
 
@@ -126,4 +118,5 @@ There is no command that deletes a cell. It is the folder
 
 - [Writing rules](RULES.md)
 - [How it works](HOW_IT_WORKS.md)
+- [Writing programs](PROGRAMS.md)
 - [Reference](REFERENCE.md), with logins, packages, banks and what differs from Bash

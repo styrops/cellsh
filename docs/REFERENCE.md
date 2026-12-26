@@ -178,7 +178,7 @@ files are checked each time the cell starts.
 Nothing in a cell can install anything. A package runs in the sandbox like every other
 program, but it can read and change your files in the cell.
 
-To make one, put programs in `bin`, and any rules in `rules/PROGRAM.rules`, next to a `bank.yaml` and an `index.md`, as in the folder
+[Writing programs](PROGRAMS.md) makes one from a template. By hand: put programs in `bin`, and any rules in `rules/PROGRAM.rules`, next to a `bank.yaml` and an `index.md`, as in the folder
 `root`, commit it all with git, and use `cellsh bank export` as below. Programs have no
 `.wasm` in the name. Everything outside `bin` goes to `/usr/share`.
 

@@ -100,7 +100,7 @@ cellsh protects against what runs **in** a cell. That depends on:
 | `cli`      | The `cellsh` command: cells, sessions, the network and the screen         |
 | `programs` | The programs, built for WebAssembly                                       |
 | `root`     | Makes a bank with the programs, to start a cell from                      |
-| `sdk`      | Libraries for those who write programs                                    |
+| `sdk`      | Libraries and a template for those who write programs                     |
 
 `shell`, `membrane` and `bank` do not use the operating system. That keeps the parts that decide
 small and easy to test.
@@ -111,6 +111,5 @@ None of this is built yet:
 
 - a way for agents outside to use a cell, through MCP
 - rules that depend on a measured value, such as the vibration of a machine
-- a guide for writing your own programs, beside the libraries in `sdk`
 - finding services and equipment by name in a local network, with Eclipse Arrowhead
 - small computers next to the equipment

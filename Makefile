@@ -20,6 +20,7 @@ test: build
 	cargo test --manifest-path programs/Cargo.toml --release --target-dir target/programs
 	cargo build --manifest-path sdk/cell/Cargo.toml --target wasm32-wasip1 --target-dir target/cell
 	cargo test --manifest-path sdk/tui/Cargo.toml --target-dir target/tui
+	$(MAKE) -C sdk/template test
 
 # A signed bank with all programs. The key is made the first time.
 KEY = $(or $(XDG_CONFIG_HOME),$(HOME)/.config)/cellsh/key

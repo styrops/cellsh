@@ -32,7 +32,8 @@ use it with real equipment that can hurt somebody.
 
 ## Try it
 
-Needs Linux, Rust 1.98 or later, a C compiler and `make`.
+Needs Linux, Rust 1.98 or later, a C compiler, `curl`, `patch` and `make`. [Installing](docs/INSTALL.md)
+has it step by step.
 
     rustup target add wasm32-wasip1
     make build
@@ -44,13 +45,24 @@ Needs Linux, Rust 1.98 or later, a C compiler and `make`.
 ## Documentation
 
 - [Why cellsh](docs/WHY.md): the problem, who it is for, and how it differs from Docker
+- [Installing](docs/INSTALL.md): what you need, how to update and remove it
 - [Getting started](docs/GETTING_STARTED.md): your first cell, session and rule
 - [How it works](docs/HOW_IT_WORKS.md): cells, sessions, programs, the membrane and the code
 - [Writing rules](docs/RULES.md): the rule language step by step, and invariants
 - [The membrane](docs/MEMBRANE.md): every detail of the rules and what they mean
+- [Writing programs](docs/PROGRAMS.md): your own programs, from a template
 - [Schedules](docs/SCHEDULES.md): run commands at certain times
 - [Requirements](docs/REQUIREMENTS.md): what cellsh must do, and how far it has come
 - [Reference](docs/REFERENCE.md): everything in detail
+
+## For Claude Code and Codex
+
+The skill `cellsh-program` tells them how to write programs for cellsh. They find it by themselves in
+this repository. To have it everywhere:
+
+    mkdir -p ~/.claude/skills ~/.agents/skills
+    ln -s "$PWD/.agents/skills/cellsh-program" ~/.claude/skills/     # Claude Code
+    ln -s "$PWD/.agents/skills/cellsh-program" ~/.agents/skills/     # Codex
 
 ## Tests
 

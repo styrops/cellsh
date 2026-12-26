@@ -1,0 +1,22 @@
+[package]
+name = "belt"
+version = "0.0.1"
+edition = "2024"
+
+[dependencies]
+# Requests, commands and waiting. Nothing else gets out of a cell.
+cellsh-cell = { path = "../cell" }
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+# Apart from any workspace around it.
+[workspace]
