@@ -183,9 +183,11 @@ find a secret that the other side sends back in another form, such as encoded. L
     cellsh network boxes pump               # what other cells sent, and what waits
     cellsh network drop pump events         # throw away the first thing that waits
 
-    cellsh up                               # all cells in cells.yaml, with their network. See UP.md
+    cellsh up                               # all cells in cells.yaml, with their network, and show what they do
+    cellsh up -d                            # the same, in the background. See UP.md
     cellsh down                             # end all that runs in them
     cellsh ps                               # which are up, and what runs there
+    cellsh clean                            # delete all cells, networks and logins. It asks first
     cellsh network start | stop             # answer for the cells, in the background, or no more
     cellsh network service                  # a file for systemd, to start with the computer
 

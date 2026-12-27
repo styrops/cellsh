@@ -290,8 +290,12 @@ struct Journal {
     lines: u32,
 }
 
+pub fn journal_folder(cell: &Path) -> PathBuf {
+    cell.join(FOLDER).join("journal")
+}
+
 fn journal_path(cell: &Path, name: &str) -> PathBuf {
-    cell.join(FOLDER).join("journal").join(format!("{name}.log"))
+    journal_folder(cell).join(format!("{name}.log"))
 }
 
 fn older(path: &Path) -> PathBuf {

@@ -736,6 +736,22 @@ impl Drop for Incoming {
     }
 }
 
+/// How a request ended, from its answer in the log.
+pub fn outcome(answer: &Json) -> String {
+    let part = |name| answer.field(name).map(Json::to_string);
+    let status = part("status").map(|status| match part("records") {
+        Some(records) => format!("{status}, {records} records"),
+        None => format!("{status}, {} bytes", part("size").unwrap_or_default()),
+    });
+    let word = |name| text_of(answer, name).map(str::to_string);
+    let left_out = word("stopped").map(|why| match part("gaps") {
+        Some(gaps) => format!("{gaps} left out: {why}"),
+        None => format!("content left out: {why}"),
+    });
+    let parts = [status, word("reason"), left_out, word("errors"), word("error")];
+    parts.into_iter().flatten().collect::<Vec<_>>().join(", ")
+}
+
 /// Shows the log, a line for each request.
 pub fn show_log(cell: &Path, only_stopped: bool) -> Result<()> {
     let folder = cell.join(FOLDER).join(LOG);
@@ -760,23 +776,7 @@ pub fn show_log(cell: &Path, only_stopped: bool) -> Result<()> {
         } else if is(entry, "worked") && !only_stopped {
             ("worked", get("reason").to_string())
         } else if (is(entry, "sent") || is(entry, "arrived")) && !only_stopped {
-            let outcome = answers.get(get("id")).map(|answer| {
-                let part = |name| answer.field(name).map(Json::to_string);
-                let status = part("status").map(|status| match part("records") {
-                    Some(records) => format!("{status}, {records} records"),
-                    None => format!("{status}, {} bytes", part("size").unwrap_or_default()),
-                });
-                let word = |name| text_of(answer, name).map(str::to_string);
-                let left_out = word("stopped").map(|why| match part("gaps") {
-                    Some(gaps) => format!("{gaps} left out: {why}"),
-                    None => format!("content left out: {why}"),
-                });
-                [status, word("reason"), left_out, word("errors"), word("error")]
-                    .into_iter()
-                    .flatten()
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            });
+            let outcome = answers.get(get("id")).map(|answer| outcome(answer));
             (get("what"), outcome.unwrap_or_else(|| "nothing is known of an answer".to_string()))
         } else {
             continue;

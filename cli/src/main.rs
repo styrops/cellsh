@@ -4,6 +4,7 @@
 mod applied;
 mod banks;
 mod cells;
+mod clean;
 mod cron;
 mod internet;
 mod kubeconfig;
@@ -25,6 +26,7 @@ mod terminal;
 mod turn;
 mod unit;
 mod up;
+mod watch;
 
 use rustix::fs::{FileType, fstat};
 use rustix::stdio::stdin;

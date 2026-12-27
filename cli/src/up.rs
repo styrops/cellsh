@@ -1,13 +1,14 @@
 //! Several cells and their network from one file, `cells.yaml`. It says how
 //! they should be, and `cellsh up` does what is missing. A person sees that
-//! first, and says yes to all rights at once.
+//! first, and says yes to all rights at once. Then it shows what the cells do,
+//! until the person ends them.
 //!
 //! Next to the file is a folder for each cell with what goes into it. A login
 //! is only a path there: the secret is read here and never put in a cell.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::{self, IsTerminal};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Component, Path, PathBuf};
 
 use cellsh_membrane::{COMMON, Json, Rules, Scheme, Segment, abilities};
@@ -27,9 +28,13 @@ use crate::root::{self, Root};
 use crate::services;
 use crate::turn;
 use crate::unit;
+use crate::watch::{Seen, Watch};
 
 pub const USAGE: &str =
-    "       cellsh up [--check] [--yes]  make the cells in cells.yaml, or what is new there
+    "       cellsh up [--yes]            make the cells in cells.yaml, or what is new there, and show
+                                    what they do. Ctrl-C ends them
+       cellsh up -d [--yes]         the same, but they run in the background
+       cellsh up --check            only say what it would do
        cellsh down                  end all that runs in them. They stay, with their files
        cellsh ps                    what runs in them
        each with -f FILE for another file than cells.yaml";
@@ -705,7 +710,17 @@ fn compare(steps: &[Step]) -> Result<Vec<String>> {
     Ok(lines.into_iter().collect())
 }
 
-fn up(project: &Project, only_check: bool, agreed: bool) -> Result<()> {
+/// How `up` was asked for.
+#[derive(Default)]
+struct How {
+    only_check: bool,
+    agreed: bool,
+    /// Returns when all cells are up, and does not show what they do.
+    in_background: bool,
+}
+
+/// False if the cells did not come up, since nobody wanted that.
+fn up(project: &Project, how: &How) -> Result<bool> {
     let (mut problems, mut given, mut logins) = (Vec::new(), BTreeMap::new(), BTreeMap::new());
     for (name, source) in &project.plan.logins {
         match project.login(source).and_then(|found| Ok((found, login::stored(name)?))) {
@@ -762,23 +777,23 @@ fn up(project: &Project, only_check: bool, agreed: bool) -> Result<()> {
     hints.iter().for_each(|hint| println!("Perhaps something is missing: {}", plain(hint)));
     if !is_new {
         // Nobody may answer for the cells since the computer started.
-        if !only_check {
+        if !how.only_check {
             network::start()?;
         }
         println!("Everything is as it should be.");
-        return Ok(());
+        return Ok(!how.only_check);
     }
-    if only_check {
+    if how.only_check {
         println!("Nothing was changed. To do it: cellsh up");
-        return Ok(());
+        return Ok(false);
     }
-    if !agreed && (!given.is_empty() || steps.iter().any(Step::needs_a_yes)) {
+    if !how.agreed && (!given.is_empty() || steps.iter().any(Step::needs_a_yes)) {
         if !io::stdin().is_terminal() {
             return Err("nothing was changed. To allow this: cellsh up --yes".to_string());
         }
         if !agrees("Allow this?")? {
             println!("Nothing was changed.");
-            return Ok(());
+            return Ok(false);
         }
     }
 
@@ -791,6 +806,7 @@ fn up(project: &Project, only_check: bool, agreed: bool) -> Result<()> {
         |name: &str, error| format!("{name}: {error}\nThis is only half done. `cellsh up` goes on with it");
     for step in &steps {
         step.prepare().map_err(|error| again(step.name, error))?;
+        println!("{} is ready", step.whole);
     }
     for step in &steps {
         step.connect().map_err(|error| again(step.name, error))?;
@@ -800,11 +816,17 @@ fn up(project: &Project, only_check: bool, agreed: bool) -> Result<()> {
         problems.extend(failed.into_iter().map(|error| format!("{}: {error}", step.name)));
     }
     if !problems.is_empty() {
-        return Err(format!("the cells are up, but not all services\n{}", plain_lines(&problems.join("\n"))));
+        let what = format!("the cells are up, but not all services\n{}", plain_lines(&problems.join("\n")));
+        if how.in_background {
+            return Err(what);
+        }
+        // The person sees below what the services say.
+        eprintln!("cellsh: {what}");
+        return Ok(true);
     }
     let names: Vec<String> = steps.iter().map(|step| step.whole.clone()).collect();
     println!("All cells are up: {}", names.join(", "));
-    Ok(())
+    Ok(true)
 }
 
 /// The cells that `up` made for this network, but that are not in the file.
@@ -817,6 +839,11 @@ fn others(project: &Project) -> Result<Vec<(String, PathBuf)>> {
         }
     }
     Ok(found)
+}
+
+/// The cells also have to end if the terminal is gone, so that is no error.
+fn say(line: &str) {
+    let _ = writeln!(io::stdout(), "{line}");
 }
 
 /// Also ends those that are not in the file any more.
@@ -834,10 +861,10 @@ fn down(project: &Project) -> Result<()> {
     for (whole, cell) in &there {
         network::leaves(cell)?;
         cells::end_all(whole, cell, "cellsh down")?;
-        println!("{whole} is down");
+        say(&format!("{whole} is down"));
     }
     if there.is_empty() {
-        println!("There are no cells yet. Make them with: cellsh up");
+        say("There are no cells yet. Make them with: cellsh up");
     }
     Ok(())
 }
@@ -865,27 +892,57 @@ fn show(project: &Project) -> Result<()> {
     Ok(())
 }
 
+/// Shows what the cells do, until the person or somebody else ends them.
+fn follow(project: &Project, seen: Seen) -> Result<()> {
+    let mut cells = Vec::new();
+    for name in project.plan.cells.keys() {
+        cells.extend(project.cell(name)?.map(|(cell, _)| (name.clone(), cell)));
+    }
+    let mut watch = Watch::new(cells, seen)?;
+    say("Ctrl-C ends them. To let them run in the background: cellsh up -d");
+    if watch.until(|cells| cells.iter().all(|(_, cell)| is_down(cell) || !cell.exists())) {
+        say("All cells were ended.");
+        return Ok(());
+    }
+    let ended = at_work(|| down(project));
+    watch.show();
+    ended
+}
+
+/// One at a time, or both would make the same cells.
+pub fn at_work<T>(act: impl FnOnce() -> Result<T>) -> Result<T> {
+    let lock = cron::lock(&cells::home()?.join("up.lock"))?;
+    if lock.try_lock().is_err() {
+        return Err("another `cellsh up` or `down` is at work".to_string());
+    }
+    act()
+}
+
 /// `cellsh up`, `cellsh down` and `cellsh ps`. Gives the exit code.
 pub fn command(command: &str, args: &[String]) -> Result<i32> {
-    let (mut file, mut only_check, mut agreed) = (FILE, false, false);
+    let (mut file, mut how) = (FILE, How::default());
     let mut given = args.iter();
     while let Some(arg) = given.next() {
         match (arg.as_str(), command) {
             ("-f", _) => file = given.next().ok_or_else(|| format!("usage:\n{USAGE}"))?,
-            ("--check", "up") => only_check = true,
-            ("--yes", "up") => agreed = true,
+            ("--check", "up") => how.only_check = true,
+            ("--yes", "up") => how.agreed = true,
+            ("-d", "up") => how.in_background = true,
             _ => return Err(format!("usage:\n{USAGE}")),
         }
     }
     let project = Project::open(file)?;
-    // One at a time, or both would make the same cells.
-    let lock = cells::home()?.join("up.lock");
-    let lock = cron::lock(&lock)?;
     match command {
         "ps" => show(&project)?,
-        _ if lock.try_lock().is_err() => return Err("another `cellsh up` or `down` is at work".to_string()),
-        "up" => up(&project, only_check, agreed)?,
-        _ => down(&project)?,
+        "up" => {
+            // Before anything starts, so its first lines are shown too.
+            let names = project.plan.cells.keys();
+            let seen = Seen::now(names.filter_map(|name| cells::find(&project.whole_name(name))));
+            if at_work(|| up(&project, &how))? && !how.in_background {
+                follow(&project, seen)?;
+            }
+        }
+        _ => at_work(|| down(&project))?,
     }
     Ok(0)
 }

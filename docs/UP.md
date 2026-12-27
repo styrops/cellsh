@@ -52,6 +52,21 @@ The file is called `cells.yaml`. Next to it is a folder for each cell, with what
 
 All but `network` and `cells` can be left out. A setting that cellsh does not know is an error.
 
+**One file for several cells**: put it next to `cells.yaml`, and name it with `../` in each cell that needs it. Rules
+can be shared in the same way. Then the address of a model is only in one place:
+
+    cells:
+      agent:
+        files:
+          ../nucleus.toml: /etc/nucleus.toml
+        rules: [../common.rules, nucleus.rules]
+      planner:
+        files:
+          ../nucleus.toml: /etc/nucleus.toml
+        rules: [../common.rules, nucleus.rules]
+
+After a change, `cellsh up` puts the new file in all of them.
+
 On your computer the cells are called `hall-agent` and `hall-pump`, so that another file can have an `agent` too.
 Among each other they are `agent` and `pump`, also in the rules.
 
@@ -59,9 +74,10 @@ Among each other they are `agent` and `pump`, also in the rules.
 
 | Command             | What it does                                                          |
 |---------------------|-----------------------------------------------------------------------|
-| `cellsh up`         | makes the cells, or does only what is new in the file                  |
+| `cellsh up`         | makes the cells, or does only what is new in the file, and shows what they do. Ctrl-C ends them |
+| `cellsh up -d`      | the same, but the cells run in the background                         |
 | `cellsh up --check` | says what it would do, and changes nothing                            |
-| `cellsh up --yes`   | does not ask, for scripts                                             |
+| `cellsh up --yes`   | does not ask. Scripts use it with `-d`                                |
 | `cellsh ps`         | which cells are up, and what runs in them                             |
 | `cellsh down`       | ends all that runs in them. The cells stay, with all their files      |
 
@@ -72,6 +88,27 @@ if the agent may ask the pump for something that the pump does not accept, you h
 
 `up` asks when a cell gets new rules, a login or a schedule. Changed files and services alone need no yes, since the
 rules still limit what they can reach.
+
+## What the cells do
+
+Without `-d`, `cellsh up` stays, and shows what happens in all cells:
+
+    pump    pump.service: started
+    agent   $ nucleus "The hall is too cold. Make it 21 degrees."
+    agent   GET cell://sensor/temperature: 200, 14 bytes
+    agent   PUT cell://pump/setpoint: 200, 12 bytes
+    agent   STOPPED GET cell://pump/log by /bin/wget: no rule allows this
+
+- what services write, and when they start and end
+- each command when it starts, and once more if it fails
+- each request when it is over, with its status. One between two of the cells is shown for the one that asked
+- each request that was stopped, and why
+
+Long lines are cut. All of it is also in the logs: `cellsh services hall-pump log pump` and `cellsh log hall-agent`.
+
+**Ctrl-C ends all the cells**, like `cellsh down`, and so does closing the terminal. That includes sessions in other
+terminals. If the cells were in the background already, `cellsh up` shows what they do from now on, and Ctrl-C ends
+them too.
 
 ## Secrets
 
@@ -116,6 +153,8 @@ cell and run `up` again. The rules are different: those in the folder count, and
 is in `rules` of the cell.
 
 A cell that you take out of the file stays as it is. `cellsh down` still ends it.
+
+`cellsh clean` deletes everything, also cells that are not in the file. See [Begin again](INSTALL.md#begin-again).
 
 ## Not built yet
 

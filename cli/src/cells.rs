@@ -12,6 +12,7 @@ use cellsh_runtime::{Compiled, Runtime};
 use cellsh_shell::files::{Files, Found};
 
 use crate::banks::{Access, plain};
+use crate::clean;
 use crate::cron;
 use crate::log;
 use crate::membrane::{self, Accepted, Program, RuleFile, draft};
@@ -25,9 +26,9 @@ use crate::session;
 use crate::turn::{self, Info, Presence, Turn};
 use crate::up;
 
-const COMMANDS: [&str; 20] = [
-    "attach", "bank", "cron", "detach", "down", "help", "install", "list", "log", "login", "network", "new",
-    "ps", "remove", "rules", "services", "sessions", "stop", "up", "upgrade",
+const COMMANDS: [&str; 21] = [
+    "attach", "bank", "clean", "cron", "detach", "down", "help", "install", "list", "log", "login",
+    "network", "new", "ps", "remove", "rules", "services", "sessions", "stop", "up", "upgrade",
 ];
 
 const USAGE: &str = "usage: cellsh new NAME              make a cell that lasts
@@ -224,7 +225,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
     }
     let mut access = Access::default();
     let mut like = None;
-    let (mut with_rules, mut only_stopped, mut watches) = (false, false, false);
+    let (mut with_rules, mut agreed, mut only_stopped, mut watches) = (false, false, false, false);
     let mut names = Vec::new();
     let mut given = rest.iter();
     while let Some(arg) = given.next() {
@@ -234,7 +235,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
                 access.passphrase_file = given.next().map(PathBuf::from);
             }
             "--rules" if command == "install" => with_rules = true,
-            "--yes" if matches!(command, "rules" | "new") => with_rules = true,
+            "--yes" if matches!(command, "rules" | "new" | "clean") => agreed = true,
             "--like" if command == "new" => match given.next() {
                 Some(other) => like = Some(other.as_str()),
                 None => return Some(Err(USAGE.to_string())),
@@ -249,18 +250,20 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
     let result = match (command, names.as_slice()) {
         ("help", []) => {
             println!(
-                "{}\n{USAGE}\n{}\n{}\n{}\n{}\n{}\n{}",
+                "{}\n{USAGE}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
                 crate::USAGE,
                 cron::USAGE,
                 services::USAGE,
                 network::USAGE,
                 up::USAGE,
+                clean::USAGE,
                 crate::login::USAGE,
                 crate::banks::USAGE
             );
             Ok(())
         }
-        ("new", [name]) => new(name, like, with_rules),
+        ("new", [name]) => new(name, like, agreed),
+        ("clean", []) => clean::clean(agreed),
         ("list", []) => list(),
         ("list", [name]) => list_packages(name),
         ("install", [name, file]) => install(name, file.as_ref(), &access, with_rules),
@@ -277,7 +280,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
         ("upgrade", [name]) => upgrade(name),
         ("rules", ["check", name]) => check_rules(name, false),
         ("rules", ["apply", name]) => check_rules(name, true),
-        ("rules", ["add", name, program]) => add_rules(name, program, with_rules),
+        ("rules", ["add", name, program]) => add_rules(name, program, agreed),
         ("log", [name]) => existing(name).and_then(|cell| membrane::show_log(&cell, only_stopped)),
         _ => Err(USAGE.to_string()),
     };

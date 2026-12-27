@@ -2,6 +2,7 @@
 //! and that no secret comes into a cell.
 #![cfg(unix)]
 
+use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -92,12 +93,16 @@ impl Test {
         self.0.path().join("data/cellsh/cells").join(cell).join(path)
     }
 
-    fn run(&self, args: &[&str]) -> (String, bool) {
+    fn command(&self, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CELLSH", "run the tests with `make test`"));
         command.args(args).current_dir(self.path("")).stdin(Stdio::null());
         command.env("XDG_DATA_HOME", self.0.path().join("data")).env("XDG_RUNTIME_DIR", self.0.path());
         command.env("HOME", self.0.path());
-        let output = command.output().unwrap();
+        command
+    }
+
+    fn run(&self, args: &[&str]) -> (String, bool) {
+        let output = self.command(args).output().unwrap();
         let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
         (text(&output.stdout) + &text(&output.stderr), output.status.success())
     }
@@ -142,11 +147,11 @@ fn all_cells_come_up_at_once() {
     assert!(said.contains("PUT cell://pump/setpoint") && said.contains("starts the service pump"), "{said}");
     assert!(!said.contains("Perhaps"), "{said}");
     // Nobody said yes to the rules yet.
-    assert!(test.fails(&["up"]).contains("cellsh up --yes"));
+    assert!(test.fails(&["up", "-d"]).contains("cellsh up --yes"));
     assert!(test.ok(&["list"]).contains("no cells"));
     assert!(test.ok(&["ps"]).contains("not made yet"));
 
-    let said = test.ok(&["up", "--yes"]);
+    let said = test.ok(&["up", "-d", "--yes"]);
     assert!(said.ends_with("All cells are up: hall-agent, hall-pump\n"), "{said}");
     test.until("no temperature", || test.temperature() == "{\"celsius\":21.4}\n");
     let send = "wget -qO- --method PUT --header 'content-type: application/json' --body-data";
@@ -162,7 +167,7 @@ fn all_cells_come_up_at_once() {
     );
 
     // Again changes nothing, and asks nothing.
-    let said = test.ok(&["up"]);
+    let said = test.ok(&["up", "-d"]);
     assert_eq!(said, "agent: nothing new\npump: nothing new\nEverything is as it should be.\n");
     let began = || test.ok(&["services", "hall-pump", "log", "pump"]).matches(" began").count();
     assert_eq!(began(), 1);
@@ -171,34 +176,34 @@ fn all_cells_come_up_at_once() {
 #[test]
 fn only_what_is_new_is_done() {
     let test = Test::new();
-    test.ok(&["up", "--yes"]);
+    test.ok(&["up", "-d", "--yes"]);
     test.ok(&["hall-agent", "-c", "echo mine > /etc/settings.toml; mkdir /memory; echo hi > /memory/a"]);
     test.write("agent/settings.toml", "model = 2\n");
     test.write("agent/notes/a/b.md", "second\n");
     test.write("pump/pump.sh", &PUMP.replace("21.4", "30"));
     // The rules are the same, so nobody has to say yes.
-    let said = test.ok(&["up"]);
+    let said = test.ok(&["up", "-d"]);
     assert!(said.contains("leaves /etc/settings.toml as it is"), "{said}");
     assert!(said.contains("writes /notes/a/b.md") && said.contains("starts the service pump"), "{said}");
     let shown = test.ok(&["hall-agent", "-c", "cat /etc/settings.toml /memory/a /notes/a/b.md"]);
     assert_eq!(shown, "mine\nhi\nsecond\n");
     test.write("cells.yaml", &CELLS.replace("the heat pump", "two heat pumps"));
-    assert!(test.ok(&["up"]).contains("is there for: Controls two heat pumps"));
+    assert!(test.ok(&["up", "-d"]).contains("is there for: Controls two heat pumps"));
     assert!(test.ok(&["hall-agent", "-c", "cell list"]).contains("Controls two heat pumps"));
     // As after a restart of the computer.
     test.ok(&["network", "stop"]);
-    test.ok(&["up"]);
+    test.ok(&["up", "-d"]);
     test.until("the old temperature", || test.temperature() == "{\"celsius\":30}\n");
     test.ok(&["hall-agent", "-c", "rm /etc/settings.toml"]);
-    test.ok(&["up"]);
+    test.ok(&["up", "-d"]);
     assert_eq!(test.ok(&["hall-agent", "-c", "cat /etc/settings.toml"]), "model = 2\n");
 
     // More rights need a yes, and until then the old rules count.
     test.write("agent/wget.rules", &format!("{ALLOW}allow GET http://127.0.0.1:1/a\n"));
-    assert!(test.fails(&["up"]).contains("cellsh up --yes"));
+    assert!(test.fails(&["up", "-d"]).contains("cellsh up --yes"));
     let get = ["hall-agent", "-c", "wget -q http://127.0.0.1:1/a"];
     assert!(test.run(&get).0.contains("not allowed"));
-    test.ok(&["up", "--yes"]);
+    test.ok(&["up", "-d", "--yes"]);
     assert!(test.run(&get).0.contains("no answer"));
 
     // Fewer files with rules, and no service any more.
@@ -207,9 +212,25 @@ fn only_what_is_new_is_done() {
         &CELLS.replace("    rules: [wget.rules]\n", "").replace("    services: [pump]\n", ""),
     );
     assert!(test.ok(&["up", "--check"]).contains("ends the service pump"));
-    test.ok(&["up", "--yes"]);
+    test.ok(&["up", "-d", "--yes"]);
     assert!(test.run(&get).0.contains("not allowed"));
     assert!(test.ok(&["ps"]).contains("pump  inactive      disabled"));
+}
+
+#[test]
+fn cells_can_share_a_file() {
+    let test = Test::new();
+    test.write("shared.toml", "model = 1\n");
+    let share = "    files:\n      ../shared.toml: /etc/shared.toml\n";
+    test.write("cells.yaml", &CELLS.replace("    files:\n", share));
+    test.ok(&["up", "-d", "--yes"]);
+    let holds = |text: &str| {
+        ["hall-agent", "hall-pump"].iter().all(|cell| test.ok(&[cell, "-c", "cat /etc/shared.toml"]) == text)
+    };
+    assert!(holds("model = 1\n"));
+    test.write("shared.toml", "model = 2\n");
+    test.ok(&["up", "-d"]);
+    assert!(holds("model = 2\n"));
 }
 
 #[test]
@@ -218,7 +239,7 @@ fn down_ends_all_and_keeps_all() {
     test.write("pump/schedule", "* * * * *  echo tick >> /ticks\n");
     test.write("cells.yaml", &format!("{CELLS}    schedule: schedule\n"));
     assert!(test.ok(&["up", "--check"]).contains("* * * * *  echo tick >> /ticks"));
-    test.ok(&["up", "--yes"]);
+    test.ok(&["up", "-d", "--yes"]);
     test.until("no temperature", || test.temperature() == "{\"celsius\":21.4}\n");
     assert!(test.ok(&["cron", "list", "hall-pump"]).contains("echo tick"));
 
@@ -230,17 +251,102 @@ fn down_ends_all_and_keeps_all() {
     assert!(!test.run(&["hall-agent", "-c", "wget -qO- cell://pump/temperature"]).1);
 
     // The person said yes to all of it before.
-    let said = test.ok(&["up"]);
+    let said = test.ok(&["up", "-d"]);
     assert!(said.contains("pump: is down now, and comes up"), "{said}");
     test.until("no temperature", || test.temperature() == "{\"celsius\":21.4}\n");
     assert!(test.ok(&["cron", "list", "hall-pump"]).contains("echo tick"));
 }
 
 #[test]
+fn in_the_foreground_it_shows_what_happens() {
+    let test = Test::new();
+    test.write("pump/pump.sh", &PUMP.replace("echo began", "echo 'began \u{1b}[31m'"));
+    let shown = test.path("shown");
+    let start = |output: Stdio| test.command(&["up", "--yes"]).stdout(output).spawn().unwrap();
+    let end = |up: &mut std::process::Child| {
+        let id = rustix::process::Pid::from_child(up);
+        rustix::process::kill_process(id, rustix::process::Signal::INT).unwrap();
+        assert!(up.wait().unwrap().success());
+    };
+    let mut up = start(std::fs::File::create(&shown).unwrap().into());
+    let text = || std::fs::read_to_string(&shown).unwrap();
+    let shows = |what: &str| test.until(&format!("{what}: {}", text()), || text().contains(what));
+    shows("All cells are up: hall-agent, hall-pump\nCtrl-C ends them");
+    // Also what was before it began to look.
+    shows("pump   pump.service: started\n");
+    shows("pump   pump.service: began  [31m\n");
+    test.until("no temperature", || test.temperature() == "{\"celsius\":21.4}\n");
+    shows("agent  $ wget -qO- cell://pump/temperature\n");
+    shows("agent  GET cell://pump/temperature: 200, ");
+    test.run(&["hall-agent", "-c", "wget -q cell://pump/other"]);
+    shows("agent  STOPPED GET cell://pump/other by /bin/wget: ");
+    shows("agent  ended with ");
+    // Others can work with the cells meanwhile.
+    test.ok(&["up", "-d"]);
+    end(&mut up);
+    assert!(text().contains("hall-agent is down\nhall-pump is down\n"), "{}", text());
+    assert!(text().ends_with("pump   pump.service: stopped\n"), "{}", text());
+    assert!(test.ok(&["ps"]).contains("hall-pump   down\n  pump  inactive"));
+
+    // Only what is new, and it ends when somebody else ends the cells.
+    let mut up = start(std::fs::File::create(&shown).unwrap().into());
+    shows("pump   pump.service: started\n");
+    assert!(!text().contains("STOPPED"), "{}", text());
+    test.ok(&["down"]);
+    assert!(up.wait().unwrap().success());
+    assert!(text().contains("All cells were ended."), "{}", text());
+
+    // The terminal is gone.
+    let mut up = start(Stdio::piped());
+    let mut lines = BufReader::new(up.stdout.take().unwrap()).lines();
+    assert!(lines.any(|line| line.unwrap().starts_with("All cells are up")));
+    drop(lines);
+    test.run(&["hall-agent", "-c", "true"]);
+    up.wait().unwrap();
+    assert!(test.ok(&["ps"]).contains("hall-pump   down\n  pump  inactive"));
+}
+
+#[test]
+fn clean_deletes_everything() {
+    let test = Test::new();
+    assert!(test.ok(&["clean"]).contains("There is nothing to delete."));
+    std::fs::write(test.0.path().join("token"), "a-secret-token\n").unwrap();
+    let login = "logins:\n  controller:\n    address: http://127.0.0.1:2\n    token: ~/token\n";
+    test.write("cells.yaml", &format!("{login}{CELLS}"));
+    test.ok(&["up", "-d", "--yes"]);
+    test.ok(&["new", "other"]);
+    let said = test.fails(&["clean"]);
+    assert!(
+        said.contains("3 cells: hall-agent, hall-pump, other\n1 networks, with their keys: hall\n"),
+        "{said}"
+    );
+    assert!(said.contains("1 logins: controller\n") && said.contains("cellsh clean --yes"), "{said}");
+    test.until("no temperature", || test.temperature() == "{\"celsius\":21.4}\n");
+
+    test.ok(&["clean", "--yes"]);
+    assert!(test.ok(&["list"]).contains("no cells"));
+    assert!(test.ok(&["login", "list"]).contains("no logins"));
+    for folder in ["cells", "networks", "logins"] {
+        assert!(!test.0.path().join("data/cellsh").join(folder).exists(), "{folder}");
+    }
+    // Nothing of it runs, and the files of the person are still there.
+    let processes = Command::new("pgrep").args(["-f", "cellsh --service hall-pump"]).output().unwrap();
+    let is_ours = |id: &str| {
+        let ours = format!("XDG_RUNTIME_DIR={}", test.0.path().display());
+        std::fs::read(format!("/proc/{id}/environ"))
+            .is_ok_and(|all| all.split(|byte| *byte == 0).any(|one| one == ours.as_bytes()))
+    };
+    assert!(!String::from_utf8_lossy(&processes.stdout).lines().any(is_ours));
+    assert!(test.path("agent/settings.toml").exists());
+    test.ok(&["up", "-d", "--yes"]);
+    test.until("no temperature", || test.temperature() == "{\"celsius\":21.4}\n");
+}
+
+#[test]
 fn what_cannot_work_changes_nothing() {
     let test = Test::new();
     let wrong = |what: &str, says: &str| {
-        let said = test.fails(&["up", "--yes"]);
+        let said = test.fails(&["up", "-d", "--yes"]);
         assert!(said.contains(says), "{what}: {said}");
         assert!(test.ok(&["list"]).contains("no cells"), "{what}");
     };
@@ -277,7 +383,7 @@ fn what_cannot_work_changes_nothing() {
 
     // A cell that somebody made is not taken.
     test.ok(&["new", "hall-pump"]);
-    assert!(test.fails(&["up", "--yes"]).contains("which `cellsh up` did not make"));
+    assert!(test.fails(&["up", "-d", "--yes"]).contains("which `cellsh up` did not make"));
     assert!(test.fails(&["down"]).contains("which `cellsh up` did not make"));
     test.ok(&["hall-pump", "-c", "true"]);
 }
@@ -323,7 +429,7 @@ fn a_secret_is_only_a_path_and_never_in_a_cell() {
         "{said}"
     );
     assert!(test.ok(&["login", "list"]).contains("no logins"));
-    let said = said + &test.ok(&["up", "--yes"]);
+    let said = said + &test.ok(&["up", "-d", "--yes"]);
     assert!(!said.contains("a-secret-token") && !said.contains("PRIVATE"), "{said}");
     let listed = test.ok(&["login", "list"]);
     assert!(listed.contains("cluster  https://127.0.0.1:1  a certificate"), "{listed}");
@@ -334,31 +440,31 @@ fn a_secret_is_only_a_path_and_never_in_a_cell() {
         .output()
         .unwrap();
     assert!(found.stdout.is_empty(), "{}", String::from_utf8_lossy(&found.stdout));
-    assert!(test.ok(&["up"]).contains("Everything is as it should be."));
+    assert!(test.ok(&["up", "-d"]).contains("Everything is as it should be."));
 
     // Another secret for the same address needs a yes.
     std::fs::write(test.0.path().join("token"), "another-token\n").unwrap();
-    let said = test.fails(&["up"]);
+    let said = test.fails(&["up", "-d"]);
     assert!(said.contains("login controller: in place of the one before"), "{said}");
-    test.ok(&["up", "--yes"]);
+    test.ok(&["up", "-d", "--yes"]);
 
     // Somebody put the secret among the files, in plain text or as it is in a kubeconfig.
     for text in ["token = another-token", &with_key] {
         test.write("agent/settings.toml", text);
-        let said = test.fails(&["up", "--yes"]);
+        let said = test.fails(&["up", "-d", "--yes"]);
         assert!(said.contains("has the secret of the login"), "{said}");
     }
     test.write("agent/settings.toml", "model = 1\n");
 
     test.write("agent/common.rules", &site.replace(":1\n", ":3\n"));
-    assert!(test.fails(&["up", "--yes"]).contains("is for https://127.0.0.1:1 and not for"));
+    assert!(test.fails(&["up", "-d", "--yes"]).contains("is for https://127.0.0.1:1 and not for"));
     // Nothing is run, and errors show nothing of the file.
     for (text, says) in [
         (config("    exec: {command: touch}\n"), "cellsh runs no command"),
         (config("    token: [a-secret-token]\n"), "this is not a kubeconfig"),
     ] {
         std::fs::write(home.join("config"), text).unwrap();
-        let said = test.fails(&["up", "--yes"]);
+        let said = test.fails(&["up", "-d", "--yes"]);
         assert!(said.contains(says) && !said.contains("a-secret-token"), "{said}");
     }
 }
@@ -366,10 +472,10 @@ fn a_secret_is_only_a_path_and_never_in_a_cell() {
 #[test]
 fn a_cell_that_left_the_file_still_goes_down() {
     let test = Test::new();
-    test.ok(&["up", "--yes"]);
+    test.ok(&["up", "-d", "--yes"]);
     let only_agent = &CELLS[..CELLS.find("  pump:").unwrap()];
     test.write("cells.yaml", &only_agent.replace("    rules: [wget.rules]\n", ""));
-    let said = test.ok(&["up", "--yes"]);
+    let said = test.ok(&["up", "-d", "--yes"]);
     assert!(said.contains("hall-pump is not in the file any more, and stays as it is"), "{said}");
     assert!(test.in_cell("hall-pump", "tree/pump.sh").exists());
     assert!(test.ok(&["down"]).contains("hall-pump is down"));

@@ -62,6 +62,14 @@ In the folder `cellsh`:
 The last line gives a cell the new programs. Do it for each cell. Sessions that are running go on
 with the old cellsh until they end.
 
+## Begin again
+
+    cellsh clean
+
+This deletes all cells with their files, memory and history, all networks and all logins. It shows what there is
+and asks first, since nobody can get it back. cellsh itself, the key in `~/.config/cellsh`, and folders with a
+`cells.yaml` stay.
+
 ## Remove
 
     rm ~/.local/bin/cellsh
