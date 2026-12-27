@@ -72,6 +72,6 @@ which program and command. The membrane does, and a program in a cell has no oth
   certified safety functions. Those must work without cellsh.
 - **Not a judge of good ideas.** A request within the rules is sent, also when it is foolish.
   The rules set the limits, and people write the rules.
-- **Not a full Linux.** There is no `python`, `git` or `apt`.
+- **Not a full Linux.** There is no `git` or `apt`, and `python` has only its standard library.
 - **Not finished**, and not reviewed by others. The [requirements](REQUIREMENTS.md) show what is
   built and what is missing.

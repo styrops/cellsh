@@ -40,7 +40,8 @@ pub fn read() -> Result<Root> {
         let path = entry.map_err(at)?.path();
         let Some(name) = path.file_stem().and_then(|name| name.to_str()) else { continue };
         match path.extension().and_then(|end| end.to_str()) {
-            Some("wasm") => {
+            // A script can be a program too, such as another name for one.
+            Some("wasm" | "sh") => {
                 root.programs.insert(name.to_string(), std::fs::read(&path).map_err(at)?);
             }
             Some("rules") => {

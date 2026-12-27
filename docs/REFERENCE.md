@@ -374,7 +374,7 @@ itself is used, never something from a package. The folder can be deleted at any
 
 | Limit                             | Value                      |
 |-----------------------------------|----------------------------|
-| Instructions for each program run | 20 000 000 000, some seconds. A program that waits, such as for a key, gets them anew |
+| Instructions for each program run | 600 000 000 000, about half a minute. A program that waits, such as for a key, gets them anew |
 | Memory for each program           | 64 MiB                     |
 | Size of a file or a pipe          | 64 MiB                     |
 | Open files for each program       | 100                        |

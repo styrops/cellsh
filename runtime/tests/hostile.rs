@@ -9,7 +9,11 @@ use cellsh_shell::files::Files;
 use cellsh_shell::{Answer, Io, NoAnswer, NotStarted, Running, Start, Taken, Terminal};
 
 #[derive(Default, Clone)]
-struct Recorder(Rc<RefCell<Vec<u8>>>, Files);
+struct Recorder(Rc<RefCell<Vec<u8>>>, Files, Patient);
+
+/// Whether the person lets the program go on.
+#[derive(Default, Clone, Copy)]
+struct Patient(bool);
 
 impl Io for Recorder {
     fn read(&mut self, _: &mut [u8]) -> usize {
@@ -39,7 +43,7 @@ impl Io for Recorder {
     }
 
     fn interrupted(&self) -> bool {
-        true
+        !self.2.0
     }
 
     fn terminal(&self) -> Option<&dyn Terminal> {
@@ -99,7 +103,7 @@ impl Answer for Endless {
 
 fn run(program: &[u8]) -> (Result<i32, Error>, usize) {
     let recorder = Recorder::default();
-    let result = Runtime::new(Compiled::default()).unwrap().run(
+    let result = Runtime::new(Compiled::default()).unwrap().with_limit(100_000_000).run(
         program,
         &["test".into()],
         &[],
@@ -478,4 +482,48 @@ fn boxes_stay_within_memory() {
         let call = format!("{taken} (call $answer (i32.load (i32.const 64)) {rest})");
         assert_eq!(mailbox(&call).0, Ok(error), "{rest}");
     }
+}
+
+/// Asks to be told something once, and exits with what it is told or, if that
+/// went well, with 100 and the count.
+fn poll(kind: u8, clock: u32, nanoseconds: u64, count: u32, patient: bool) -> Result<i32, Error> {
+    let program = wat::parse_str(format!(
+        r#"(module
+            (import "wasi_snapshot_preview1" "poll_oneoff" (func $poll (param i32 i32 i32 i32) (result i32)))
+            (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+            (memory (export "memory") 1)
+            (func (export "_start") (local $error i32)
+              (i32.store8 (i32.const 8) (i32.const {kind}))
+              (i32.store (i32.const 16) (i32.const {clock}))
+              (i64.store (i32.const 24) (i64.const {nanoseconds}))
+              (local.set $error (call $poll (i32.const 0) (i32.const 200) (i32.const {count}) (i32.const 400)))
+              (if (local.get $error) (then (call $exit (local.get $error))))
+              (call $exit (i32.add (i32.const 100) (i32.load (i32.const 400))))))"#
+    ))
+    .unwrap();
+    let recorder = Recorder(Rc::default(), Files::default(), Patient(patient));
+    Runtime::new(Compiled::default()).unwrap().run(&program, &["test".into()], &[], Box::new(recorder))
+}
+
+#[test]
+fn a_program_can_wait_for_a_time() {
+    let start = std::time::Instant::now();
+    assert_eq!(poll(0, 1, 50_000_000, 1, true), Ok(101));
+    assert!(start.elapsed() >= Duration::from_millis(50));
+}
+
+#[test]
+fn a_program_that_waits_can_be_ended() {
+    let start = std::time::Instant::now();
+    assert_eq!(poll(0, 1, 60_000_000_000, 1, false), Ok(101));
+    assert!(start.elapsed() < Duration::from_secs(30));
+}
+
+#[test]
+fn a_program_can_only_wait_for_clocks_that_are_there() {
+    // Something to read, an unknown clock, nothing, and more than fits.
+    assert_eq!(poll(1, 1, 0, 1, true), Ok(58));
+    assert_eq!(poll(0, 9, 0, 1, true), Ok(28));
+    assert_eq!(poll(0, 1, 0, 0, true), Ok(28));
+    assert_eq!(poll(0, 1, 0, u32::MAX, true), Ok(28));
 }

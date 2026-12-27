@@ -199,6 +199,10 @@ pub fn compile(folder: &Path) -> Result<()> {
     let (runtime, files) = (runtime.map_err(|error| error.to_string())?, Files::default());
     add_programs(&files)?;
     for (name, program) in files.below("/bin") {
+        // The others are scripts.
+        if !program.bytes.borrow().starts_with(b"\0asm") {
+            continue;
+        }
         runtime.compile(&program.bytes.borrow()).map_err(|error| format!("{name}: {error}"))?;
     }
     Ok(())

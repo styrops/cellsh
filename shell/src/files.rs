@@ -228,6 +228,42 @@ impl Files {
         Ok(())
     }
 
+    /// Gives a file or a folder another place. It replaces a file there, or a
+    /// folder with nothing in it.
+    pub fn rename(&self, from: &str, to: &str) -> Result<()> {
+        let mut tree = self.0.borrow_mut();
+        let is_folder = matches!(tree.node(from).ok_or(NOT_FOUND)?, Node::Folder(_));
+        let below = |path: &str, folder: &str| {
+            path.strip_prefix(folder).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+        };
+        // What is in there may have other rights than the folder.
+        if tree.mounts.keys().any(|mount| below(mount, from)) {
+            return Err(BUSY);
+        }
+        tree.can_remove(from)?;
+        tree.can_remove(to)?;
+        if from == to {
+            return Ok(());
+        }
+        if below(to, from) {
+            return Err(BUSY);
+        }
+        match tree.node(to) {
+            Some(Node::File(_)) if is_folder => return Err(NOT_A_FOLDER),
+            Some(Node::Folder(_)) if !is_folder => return Err(IS_A_FOLDER),
+            Some(Node::Folder(children)) if !children.is_empty() => return Err(NOT_EMPTY),
+            _ => {}
+        }
+        // Before anything is taken away, since this may fail.
+        tree.children(split(to).0)?;
+        let node = tree.children(split(from).0)?.remove(split(from).1).ok_or(NOT_FOUND)?;
+        if let Node::File(content) = &node {
+            content.touch();
+        }
+        tree.children(split(to).0)?.insert(split(to).1.to_string(), node);
+        Ok(())
+    }
+
     /// Puts files with relative paths into the folder at `path`, which is
     /// created if needed. It must be empty.
     pub fn mount(

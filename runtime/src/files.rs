@@ -8,8 +8,7 @@ use cellsh_shell::{Answer, OpenFile, Running, Taken};
 use wasmtime::{Caller, Linker};
 
 use crate::{
-    BADF, FAULT, INVALID, IO, MAX_INSTRUCTIONS, NOT_SUPPORTED, SUCCESS, State, WASI, first_buffer, memory,
-    range, write,
+    BADF, FAULT, INVALID, IO, NOT_SUPPORTED, SUCCESS, State, WASI, first_buffer, memory, range, renew, write,
 };
 
 /// The number of the root folder.
@@ -154,7 +153,7 @@ fn read(caller: &mut Program, fd: u32, buffers: u32, count: u32, read_at: u32) -
     };
     if is_raw && length > 0 {
         // A person is there, so the program may go on for as long.
-        caller.set_fuel(MAX_INSTRUCTIONS).map_err(|_| IO)?;
+        renew(caller);
     }
     put(caller, read_at, &(length as u32).to_le_bytes())
 }
@@ -381,6 +380,42 @@ pub fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {
             )
         })?;
     }
+    linker.func_wrap(
+        WASI,
+        "path_rename",
+        |mut caller: Program, fd: u32, start: u32, length: u32, to_fd: u32, to: u32, to_length: u32| {
+            code(path(&mut caller, fd, start, length).and_then(|from| {
+                let to = path(&mut caller, to_fd, to, to_length)?;
+                caller.data().io.files().rename(&from, &to).map_err(number)
+            }))
+        },
+    )?;
+    linker.func_wrap(WASI, "fd_filestat_set_size", |mut caller: Program, fd: u32, size: u64| {
+        caller.data_mut().io.files();
+        code(match caller.data().open.get(&fd) {
+            Some(Open::File(file)) if file.writable => file.resize(size).map_err(number),
+            Some(Open::File(_)) => Err(INVALID),
+            _ => Err(BADF),
+        })
+    })?;
+    // cellsh itself decides when files are saved.
+    linker.func_wrap(WASI, "fd_sync", |_: u32| SUCCESS)?;
+    // Files have no dates, so there is nothing to change. Programs that copy
+    // files do not expect that this fails.
+    #[allow(clippy::too_many_arguments)]
+    linker.func_wrap(
+        WASI,
+        "path_filestat_set_times",
+        |mut caller: Program, fd: u32, _: u32, start: u32, length: u32, _: u64, _: u64, _: u32| {
+            code(
+                path(&mut caller, fd, start, length)
+                    .and_then(|path| caller.data().io.files().find(&path).map(|_| ()).ok_or(NOT_FOUND)),
+            )
+        },
+    )?;
+    linker.func_wrap(WASI, "path_link", |_: u32, _: u32, _: u32, _: u32, _: u32, _: u32, _: u32| {
+        NOT_SUPPORTED
+    })?;
     // There are no links, so nothing is one.
     linker.func_wrap(WASI, "path_readlink", |_: u32, _: u32, _: u32, _: u32, _: u32, _: u32| INVALID)?;
     linker.func_wrap(WASI, "fd_fdstat_set_flags", |_: u32, _: u32| NOT_SUPPORTED)?;

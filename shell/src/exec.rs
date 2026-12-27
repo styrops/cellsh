@@ -287,6 +287,19 @@ impl Io for ProgramIo {
     }
 }
 
+/// The program that the first line of a script names, with its options. `None`
+/// for the shell itself.
+fn interpreter_of(first: &str) -> Option<Vec<&str>> {
+    let mut words = first.strip_prefix("#!")?.split_whitespace().peekable();
+    let mut program = words.next()?;
+    if program.ends_with("/env") {
+        words.next_if_eq(&"-S");
+        program = words.next()?;
+    }
+    let name = program.rsplit('/').next()?;
+    (!name.is_empty() && !name.ends_with("sh")).then(|| [name].into_iter().chain(words).collect())
+}
+
 impl Shell {
     pub fn new(host: Rc<dyn Host>) -> Self {
         let now = host.now().as_secs() as i64;
@@ -1115,9 +1128,23 @@ impl Shell {
             }
         };
         let first = text.lines().next().unwrap_or_default();
-        if first.starts_with("#!") && !first.contains("sh") {
-            self.report(&format!("{name}: {first}: only shell scripts can be run"));
-            return Ok(126);
+        if let Some(interpreter) = interpreter_of(first) {
+            // Where it is on other computers does not matter. In a cell it is
+            // the program with this name.
+            // It can be a shell script, but no other, since those could name
+            // each other for ever.
+            let is_program = |(_, content): (String, Content)| {
+                let bytes = content.bytes.borrow();
+                let first = bytes.split(|byte| *byte == b'\n').next().unwrap_or_default();
+                interpreter_of(&String::from_utf8_lossy(first)).is_none()
+            };
+            if !self.find_program(interpreter[0]).is_some_and(is_program) {
+                self.report(&format!("{name}: {first}: there is no program {}", interpreter[0]));
+                return Ok(126);
+            }
+            let interpreter = interpreter.into_iter().map(str::to_string);
+            let words: Vec<String> = interpreter.chain([path]).chain(words[1..].iter().cloned()).collect();
+            return self.program(&words);
         }
         self.script(&path, &text, words[1..].to_vec())
     }

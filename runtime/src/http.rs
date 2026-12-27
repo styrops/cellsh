@@ -14,7 +14,7 @@ use cellsh_shell::NoAnswer;
 use wasmtime::{Caller, Linker};
 
 use crate::files::{Open, has_room, insert};
-use crate::{BADF, FAULT, MAX_INSTRUCTIONS, SUCCESS, State, memory, range, write, write_u32};
+use crate::{BADF, FAULT, SUCCESS, State, memory, range, renew, write, write_u32};
 
 pub const STOPPED: i32 = 1;
 const SILENT: i32 = 2;
@@ -50,7 +50,7 @@ fn head(caller: &mut Caller<'_, State>, fd: u32, at: u32, size: u32, length_at: 
     };
     let head = head.ok_or(SILENT)?.to_string();
     // It used its time to wait, so it may go on for as long.
-    let _ = caller.set_fuel(MAX_INSTRUCTIONS);
+    renew(caller);
     if head.len() <= size as usize {
         write(caller, at, head.as_bytes()).ok_or(FAULT)?;
     }

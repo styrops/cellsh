@@ -15,6 +15,11 @@ cp "$source/bank.yaml" "$source/index.md" "$new"
 for program in "$(dirname "$cellsh")"/programs/*.wasm; do
     cp "$program" "$new/bin/$(basename "$program" .wasm)"
 done
+# Such as another name for one of them.
+for script in "$(dirname "$cellsh")"/programs/*.sh; do
+    [ -e "$script" ] || continue
+    cp "$script" "$new/bin/$(basename "$script" .sh)"
+done
 # A bank has no files marked as executable. cellsh looks at what is in them.
 chmod -x "$new"/bin/*
 # Those that some of them suggest.

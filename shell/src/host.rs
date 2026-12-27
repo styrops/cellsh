@@ -191,6 +191,14 @@ impl OpenFile {
         self.content.touch();
         Ok(())
     }
+
+    /// Cuts the end off, or adds zeros there.
+    pub fn resize(&self, length: u64) -> Result<(), &'static str> {
+        let length = usize::try_from(length).ok().filter(|length| *length <= MAX_FILE).ok_or(TOO_LARGE)?;
+        self.content.bytes.borrow_mut().resize(length, 0);
+        self.content.touch();
+        Ok(())
+    }
 }
 
 impl Stream {

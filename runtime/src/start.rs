@@ -11,13 +11,13 @@
 //!   asked for each key with `terminal_raw`, or for something to read from the
 //!   number of a command, a request or a box (2). The number -1 stands for nothing.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cellsh_shell::{NotStarted, Start};
 use wasmtime::{Caller, Linker};
 
 use crate::files::{Open, has_room, insert};
-use crate::{BADF, FAULT, INVALID, IO, MAX_INSTRUCTIONS, SUCCESS, State, memory, range, write_u32};
+use crate::{BADF, FAULT, INVALID, IO, SUCCESS, State, memory, range, renew, write_u32};
 
 const NOT_HERE: i32 = 1;
 const TOO_MANY: i32 = 2;
@@ -74,8 +74,25 @@ fn wait(caller: &mut Caller<'_, State>, number: u32, milliseconds: u32) -> i32 {
     };
     let (key, ready) = state.io.wait(longest, keys, &mut is_ready);
     // It used its time to wait, so it may go on for as long.
-    let _ = caller.set_fuel(MAX_INSTRUCTIONS);
+    renew(caller);
     i32::from(key) | i32::from(ready) << 1
+}
+
+/// Waits for as long as this, or until the person ends the program.
+pub fn pause(caller: &mut Caller<'_, State>, longest: Duration) {
+    if longest.is_zero() {
+        return;
+    }
+    let start = Instant::now();
+    while let Some(rest) = longest.checked_sub(start.elapsed()).filter(|rest| !rest.is_zero()) {
+        let io = &caller.data().io;
+        if io.interrupted() {
+            return;
+        }
+        io.wait(rest.min(Duration::from_millis(LONGEST_WAIT)), false, &mut || false);
+    }
+    // As with `wait`.
+    renew(caller);
 }
 
 pub fn link(linker: &mut Linker<State>) -> wasmtime::Result<()> {

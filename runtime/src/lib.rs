@@ -25,8 +25,8 @@ use wasmtime::{
     Trap, UnknownImportError, UpdateDeadline,
 };
 
-/// A few seconds.
-const MAX_INSTRUCTIONS: u64 = 20_000_000_000;
+/// About half a minute.
+const MAX_INSTRUCTIONS: u64 = 600_000_000_000;
 const MAX_MEMORY: usize = 64 * 1024 * 1024;
 const MAX_MODULES: usize = 100;
 
@@ -73,6 +73,15 @@ struct State {
     limits: StoreLimits,
     /// Whether the program gets each key at once.
     raw: bool,
+    /// How much it may do without waiting for something.
+    instructions: u64,
+}
+
+/// Lets a program that waited go on for as long as a new one.
+fn renew(caller: &mut Caller<'_, State>) {
+    let instructions = caller.data().instructions;
+    // This only fails if nothing is counted.
+    let _ = caller.set_fuel(instructions);
 }
 
 /// Ends the program from inside a host call.
@@ -93,6 +102,7 @@ pub struct Runtime {
     compiled: Compiled,
     /// Programs that are ready to run.
     modules: RefCell<HashMap<Vec<u8>, InstancePre<State>>>,
+    instructions: u64,
 }
 
 impl Runtime {
@@ -102,7 +112,12 @@ impl Runtime {
         config.epoch_interruption(true);
         let engine = Engine::new(&config).map_err(crashed)?;
         let linker = linker(&engine).map_err(crashed)?;
-        Ok(Runtime { engine, linker, compiled, modules: RefCell::default() })
+        Ok(Runtime { engine, linker, compiled, modules: RefCell::default(), instructions: MAX_INSTRUCTIONS })
+    }
+
+    /// Stops programs earlier.
+    pub fn with_limit(self, instructions: u64) -> Self {
+        Runtime { instructions, ..self }
     }
 
     /// Makes the program that is running ask whether it is interrupted, when
@@ -155,6 +170,7 @@ impl Runtime {
             io,
             open: files::opened(),
             raw: false,
+            instructions: self.instructions,
             limits: StoreLimitsBuilder::new().memory_size(MAX_MEMORY).table_elements(100_000).build(),
         };
         let mut store = Store::new(&self.engine, state);
@@ -166,7 +182,7 @@ impl Runtime {
             }
             Ok(UpdateDeadline::Continue(1))
         });
-        store.set_fuel(MAX_INSTRUCTIONS).map_err(crashed)?;
+        store.set_fuel(self.instructions).map_err(crashed)?;
 
         let result = ready
             .instantiate(&mut store)

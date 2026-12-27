@@ -69,3 +69,19 @@ fn what_is_written_to_a_command_arrives() {
 fn unsupported_commands_say_so() {
     assert!(run("ulimit -a").2.contains("not supported yet"));
 }
+
+#[test]
+fn a_script_runs_with_the_program_it_names() {
+    let script = |first: &str| run(&format!("printf '%s\\n' '{first}' > s; ./s a 'b c'"));
+    assert_eq!(script("#!/usr/bin/env echo").1, "./s a b c\n");
+    assert_eq!(script("#!/usr/bin/echo -n").1, "./s a b c");
+    let (code, _, errors) = script("#!/usr/bin/env perl");
+    assert_eq!(code, 126);
+    assert!(errors.contains("there is no program perl"), "{errors}");
+    assert_eq!(
+        run("printf '#!/bin/bash\necho \"[$*]\"' > p3; PATH=.:/bin; printf '#!/usr/bin/env p3' > s; ./s a").1,
+        "[./s a]\n"
+    );
+    // A script that names itself would go on for ever.
+    assert_eq!(run("printf '#!s' > s; PATH=.; s").0, 126);
+}
