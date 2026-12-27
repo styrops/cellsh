@@ -62,7 +62,7 @@ cellsh does not replace emergency stops or certified safety functions.
 | U1 | People who do not program can read the rules | Built, not tried with users |
 | U2 | Ordinary Bash scripts work, and what is not supported gives a clear error | Built, see [Different from Bash](REFERENCE.md#different-from-bash) |
 | U3 | People and agents can share a session, and a person can watch | Built |
-| U4 | AI agents can use a cell directly | Built: nucleus runs inside, and others can use `-c`. There is no MCP |
+| U4 | AI agents can use a cell directly | Built: the [agent](https://github.com/styrops/agent) runs inside, and others can use `-c`. There is no MCP |
 | U5 | Others can write programs for it, with a kit and a guide | Partly: `sdk/cell` and `sdk/tui` are libraries for Rust |
 | U6 | It works without a cloud or an internet connection | Built |
 | U7 | It can run commands at certain times, decided from outside of the cell | Built |

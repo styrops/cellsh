@@ -32,7 +32,7 @@ enum Kind {
     Conversation,
 }
 
-/// Where agents write down their conversations, as nucleus does.
+/// Where agents write down their conversations, as the agent of cellsh does.
 const TRANSCRIPTS: &str = "transcripts";
 
 /// The logs of a cell that are there now.

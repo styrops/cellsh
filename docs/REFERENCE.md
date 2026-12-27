@@ -46,6 +46,12 @@ rules allow and asks, or takes `--yes`. Everything else stays behind: other file
 agent, the history, the schedule and the network. Services come along as files, and none is enabled. The rules
 name the same logins, so the new cell can use those too.
 
+**The agent.** If the cell has the program [`agent`](https://github.com/styrops/agent), `-a` goes to it at once, or
+gives it one task. It is the same as typing `agent` in the cell:
+
+    cellsh work -a
+    cellsh work -a "How full is the tank?"
+
 **The log** has a line for each command, with tabs between the parts:
 
     2026-12-24T14:02:11Z	pts/3	grep pressure manual.txt	1
@@ -205,7 +211,7 @@ in `cellsh sessions`. It ends with the program that started it. A program can ha
 same time, and they can start others only 3 levels deep. This needs a cell that lasts. What was
 added with `--mount` is not there.
 
-`timeout 10 COMMAND` uses this, and so do agents such as nucleus.
+`timeout 10 COMMAND` uses this, and so does the agent.
 
 ## Programs by others
 

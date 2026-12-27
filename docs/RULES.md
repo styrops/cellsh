@@ -305,8 +305,8 @@ If the request was right, change the rule. The usual reasons are:
 
 ## Rules for an agent and its model
 
-An agent that runs in the cell, such as nucleus, asks its model through the membrane too. Its rules
-are in a file with its name, `nucleus.rules`. This lets it ask one model on one machine, and nothing else:
+An agent that runs in the cell, such as [`agent`](https://github.com/styrops/agent), asks its model through the membrane too. Its rules
+are in a file with its name, `agent.rules`. This lets it ask one model on one machine, and nothing else:
 
     site model http://10.0.0.7:8000
       local

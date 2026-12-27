@@ -1,7 +1,7 @@
 # Installing cellsh
 
 The easiest way is [`dists`](https://github.com/styrops/dists). It builds one file with cellsh and all
-programs, also `nucleus`, an agent, and `kubectl`:
+programs, also `agent`, `python` and `kubectl`:
 
     git clone --recurse-submodules https://github.com/styrops/dists
     cd dists

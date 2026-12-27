@@ -15,6 +15,8 @@ mod printf;
 mod text;
 mod variables;
 
+pub use text::quote_if_needed;
+
 pub use builtins::{BUILTINS, KEYWORDS};
 pub use exec::Shell;
 pub use host::{Answer, Host, Io, NoAnswer, NotStarted, OpenFile, Running, Start, Taken, Terminal};

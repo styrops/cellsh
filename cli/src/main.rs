@@ -43,7 +43,10 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use cap::Cap;
 use cellsh_runtime::Runtime;
 use cellsh_shell::files::{Found, absolute};
-use cellsh_shell::{Answer, Host, Io, NoAnswer, NotStarted, Running, Shell, Start, Taken, Terminal};
+
+use cellsh_shell::{
+    Answer, Host, Io, NoAnswer, NotStarted, Running, Shell, Start, Taken, Terminal, quote_if_needed,
+};
 
 use banks::Access;
 use log::Log;
@@ -54,6 +57,7 @@ use turn::{Presence, Session, Turn};
 
 const USAGE: &str =
     "usage: cellsh [OPTION ...] [CELL] [-c COMMAND [NAME [ARGUMENT ...]] | -n SCRIPT | SCRIPT [ARGUMENT ...]]
+       cellsh CELL -a [TASK]     talk with the agent in the cell, or give it one task
        cellsh new|list|install|remove|upgrade|rules|log|login|bank|help ...
        cellsh sessions|attach|detach|stop CELL ...
        cellsh cron ...
@@ -597,6 +601,15 @@ fn start() -> Result<i32, String> {
             }
             shell.fatal_code = 127;
             shell.run_script(command)
+        }
+        // The same as typing `agent` there, but each word stays as it is.
+        Some((flag, rest)) if flag == "-a" => {
+            let (name, _) = setup.cell.as_ref().ok_or("-a needs a cell, as in: cellsh work -a")?;
+            if shell.find_program("agent").is_none() {
+                return Err(format!("{name} has no program `agent`"));
+            }
+            let words: Vec<String> = rest.iter().map(|word| format!(" {}", quote_if_needed(word))).collect();
+            shell.run_script(&format!("agent{}", words.concat()))
         }
         Some((flag, rest)) if flag == "-n" => {
             let path = rest.first().ok_or(USAGE)?;

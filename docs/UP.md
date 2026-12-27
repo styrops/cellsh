@@ -14,7 +14,7 @@ The file is called `cells.yaml`. Next to it is a folder for each cell, with what
 
     hall/
       cells.yaml
-      agent/    nucleus.toml  common.rules  nucleus.rules
+      keeper/   agent.toml  common.rules  agent.rules
       pump/     pump.sh  setpoint.sh  pump.service  common.rules  mailbox.rules
 
     network: hall
@@ -24,11 +24,11 @@ The file is called `cells.yaml`. Next to it is a folder for each cell, with what
         kubeconfig: ~/.kube/config
 
     cells:
-      agent:
+      keeper:
         purpose: Looks after the hall
         files:
-          nucleus.toml: /etc/nucleus.toml
-        rules: [common.rules, nucleus.rules, kubectl]
+          agent.toml: /etc/agent.toml
+        rules: [common.rules, agent.rules, kubectl]
 
       pump:
         purpose: Runs the heat pump
@@ -57,19 +57,19 @@ All but `network` and `cells` can be left out. A setting that cellsh does not kn
 can be shared in the same way. Then the address of a model is only in one place:
 
     cells:
-      agent:
+      keeper:
         files:
-          ../nucleus.toml: /etc/nucleus.toml
-        rules: [../common.rules, nucleus.rules]
+          ../agent.toml: /etc/agent.toml
+        rules: [../common.rules, agent.rules]
       planner:
         files:
-          ../nucleus.toml: /etc/nucleus.toml
-        rules: [../common.rules, nucleus.rules]
+          ../agent.toml: /etc/agent.toml
+        rules: [../common.rules, agent.rules]
 
 After a change, `cellsh up` puts the new file in all of them.
 
-On your computer the cells are called `hall-agent` and `hall-pump`, so that another file can have an `agent` too.
-Among each other they are `agent` and `pump`, also in the rules.
+On your computer the cells are called `hall-keeper` and `hall-pump`, so that another file can have a `keeper` too.
+Among each other they are `keeper` and `pump`, also in the rules.
 
 ## The commands
 
@@ -96,17 +96,17 @@ rules still limit what they can reach.
 Without `-d`, `cellsh up` stays, and shows what happens in all cells:
 
     pump    pump.service: started
-    agent   $ nucleus "The hall is too cold. Make it 21 degrees."
-    agent   GET cell://sensor/temperature: 200, 14 bytes
-    agent   PUT cell://pump/setpoint: 200, 12 bytes
-    agent   STOPPED GET cell://pump/log by /bin/wget: no rule allows this
+    keeper  $ agent "The hall is too cold. Make it 21 degrees."
+    keeper  GET cell://sensor/temperature: 200, 14 bytes
+    keeper  PUT cell://pump/setpoint: 200, 12 bytes
+    keeper  STOPPED GET cell://pump/log by /bin/wget: no rule allows this
 
 - what services write, and when they start and end
 - each command when it starts, and once more if it fails
 - each request when it is over, with its status. One between two of the cells is shown for the one that asked
 - each request that was stopped, and why
 
-Long lines are cut. All of it is also in the logs: `cellsh services hall-pump log pump` and `cellsh log hall-agent`.
+Long lines are cut. All of it is also in the logs: `cellsh services hall-pump log pump` and `cellsh log hall-keeper`.
 
 **Ctrl-C ends all the cells**, like `cellsh down`, and so does closing the terminal. That includes sessions in other
 terminals. If the cells were in the background already, `cellsh up` shows what they do from now on, and Ctrl-C ends
@@ -115,11 +115,11 @@ them too.
 **`cellsh up --verbose`** is for finding out why an agent did something. It shows the conversations of all agents as
 they go: what they were told, what they thought, each tool they used and what came back. Nothing is cut, and requests
 are shown with their content, up to 1000 bytes. It can be a lot, and it can hold what should not be seen by all. The
-conversations come from `/transcripts` in each cell, where nucleus writes them.
+conversations come from `/transcripts` in each cell, where the agent writes them.
 
 ## Prompts
 
-All agents have the same instructions from nucleus. With `prompt` you tell one of them what its part is:
+All agents have the same instructions. With `prompt` you tell one of them what its part is:
 
     cells:
       climate:

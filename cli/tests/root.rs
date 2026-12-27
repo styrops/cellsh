@@ -77,6 +77,20 @@ fn rules_that_come_with_a_program_count_when_a_person_says_so() {
 }
 
 #[test]
+fn a_person_can_talk_with_the_agent_at_once() {
+    let test = Test::new();
+    assert!(test.run(&["work", "-a", "hello"]).0.contains("work has no program `agent`"));
+    let agent = "#!/bin/bash\nprintf '[%s]' \"$#\" \"$@\"; exit 3\n";
+    std::fs::write(test.path("bin/programs/agent.sh"), agent).unwrap();
+    test.ok(&["new", "second"]);
+    // What a person writes is no command.
+    let task = "it's `echo 5` degrees; stop $PATH";
+    assert_eq!(test.run(&["second", "-a", "--continue", task]), (format!("[2][--continue][{task}]"), false));
+    assert_eq!(test.run(&["second", "-a"]).0, "[0]");
+    assert!(test.run(&["-a", "hello"]).0.contains("-a needs a cell"));
+}
+
+#[test]
 fn services_go_on_when_cellsh_is_replaced() {
     let test = Test::new();
     test.ok(&[
@@ -107,15 +121,15 @@ fn a_new_cell_can_be_like_another() {
     test.ok(&[
         "work",
         "-c",
-        "mkdir -p /etc/systemd/system /memory /.kube; echo model > /etc/nucleus.toml; echo main > /.kube/config; \
+        "mkdir -p /etc/systemd/system /memory /.kube; echo model > /etc/agent.toml; echo main > /.kube/config; \
          echo secret > /memory/index.md; echo '*' > /data; \
          printf '[Service]\\nExecStart=sleep infinity\\n[Install]\\nWantedBy=multi-user.target\\n' > \
          /etc/systemd/system/a.service; systemctl enable --now a",
     ]);
 
     let said = test.ok(&["new", "second", "--like", "work"]);
-    assert!(said.contains("With /etc/nucleus.toml") && said.contains("They do not count"), "{said}");
-    let shown = test.ok(&["second", "-c", "cat /etc/nucleus.toml /.kube/config; ls /"]);
+    assert!(said.contains("With /etc/agent.toml") && said.contains("They do not count"), "{said}");
+    let shown = test.ok(&["second", "-c", "cat /etc/agent.toml /.kube/config; ls /"]);
     assert!(shown.starts_with("model\nmain\n"), "{shown}");
     assert!(!shown.contains("memory") && !shown.contains("data"), "{shown}");
     assert!(test.ok(&["services", "second"]).contains("a  inactive      disabled"));

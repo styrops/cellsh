@@ -169,14 +169,14 @@ In a cell, the program `cell` shows who is there and sends messages:
 `msg` takes a name or the start of an ID, and waits for the answer. `broadcast` asks all others at the
 same time and shows each answer when it comes.
 
-Somebody has to answer. That is `nucleus serve` as a [service](SERVICES.md), or a program of your own that
+Somebody has to answer. That is `agent serve` as a [service](SERVICES.md), or a program of your own that
 takes what is in the box `message`. As always, both sides have to agree. This is `cell.rules` in `agent`:
 
     allow PUT cell://pump/message
       body text up to 4000
       reply text up to 8000
 
-and this belongs in `nucleus.rules` in `pump`:
+and this belongs in `agent.rules` in `pump`:
 
     accept PUT agent /message
       body text up to 4000
@@ -187,7 +187,7 @@ and this belongs in `nucleus.rules` in `pump`:
 - **The membrane cannot judge a text.** It sees who asks, how long the text is and how often. What the
   agent in `pump` can do because of it is what the *other* rules of `pump` allow. For equipment, a box
   such as `/setpoint` with a number from 15 to 25 is safer than words.
-- **Such a rule lets the other cell give work.** nucleus does what it asks if that can be undone, also a script or
+- **Such a rule lets the other cell give work.** The agent does what it asks if that can be undone, also a script or
   a service that goes on. So accept messages only from cells that you would let work here.
 - **One at a time.** While the agent answers, others are told that it is busy.
 - **It cannot go on for ever.** At most three cells lead to each other, a question never comes back to a cell
