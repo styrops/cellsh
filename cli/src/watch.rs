@@ -10,9 +10,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+use cellsh_bank::date;
 use cellsh_membrane::Json;
 
-use crate::banks::plain;
+use crate::banks::{now, plain};
 use crate::log;
 use crate::membrane::{self, text_of};
 use crate::repository::Result;
@@ -28,7 +29,11 @@ enum Kind {
     Service,
     Command,
     Request,
+    Conversation,
 }
+
+/// Where agents write down their conversations, as nucleus does.
+const TRANSCRIPTS: &str = "transcripts";
 
 /// The logs of a cell that are there now.
 fn logs(cell: &Path) -> Vec<(Kind, PathBuf)> {
@@ -36,10 +41,17 @@ fn logs(cell: &Path) -> Vec<(Kind, PathBuf)> {
         (Kind::Service, services::journal_folder(cell), "log"),
         (Kind::Command, cell.join("tree").join(log::FOLDER), "log"),
         (Kind::Request, membrane::log_folder(cell), "jsonl"),
+        (Kind::Conversation, cell.join("tree").join(TRANSCRIPTS), "md"),
     ];
     let mut found = Vec::new();
     for (kind, folder, end) in folders {
-        let files = fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path());
+        // Programs in the cell make some of them. A link could lead out of it.
+        if !fs::symlink_metadata(&folder).is_ok_and(|folder| folder.is_dir()) {
+            continue;
+        }
+        let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+        let files = entries.filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_file()));
+        let files = files.map(|entry| entry.path());
         let is_log = |path: &PathBuf| path.extension().is_some_and(|extension| extension == end);
         found.extend(files.filter(is_log).map(|path| (kind, path)));
     }
@@ -87,11 +99,13 @@ pub struct Watch {
     /// Requests without an answer yet, by their number.
     open: BTreeMap<String, String>,
     interrupted: Arc<AtomicBool>,
+    /// Also conversations and bodies, and nothing is cut.
+    shows_all: bool,
 }
 
 impl Watch {
     /// From now on Ctrl-C only ends `until`. Another one ends all of cellsh.
-    pub fn new(cells: Vec<(String, PathBuf)>, seen: Seen) -> Result<Self> {
+    pub fn new(cells: Vec<(String, PathBuf)>, seen: Seen, shows_all: bool) -> Result<Self> {
         let interrupted = Arc::new(AtomicBool::new(false));
         let pressed = Arc::clone(&interrupted);
         ctrlc::set_handler(move || {
@@ -100,7 +114,7 @@ impl Watch {
             }
         })
         .map_err(|error| error.to_string())?;
-        Ok(Watch { cells, seen, begun: BTreeSet::new(), open: BTreeMap::new(), interrupted })
+        Ok(Watch { cells, seen, begun: BTreeSet::new(), open: BTreeMap::new(), interrupted, shows_all })
     }
 
     /// Shows what happens. True once it `is_over`, and false if the person
@@ -125,22 +139,27 @@ impl Watch {
         let mut lines = Vec::new();
         for (name, cell) in self.cells.clone() {
             for (kind, path) in logs(&cell) {
+                if matches!(kind, Kind::Conversation) && !self.shows_all {
+                    continue;
+                }
                 // One that is just being replaced is there the next time.
                 let Ok((whole, rest)) = self.seen.read(&path) else { continue };
                 let said = match kind {
                     Kind::Service => service(&path, &whole),
                     Kind::Command => self.commands(&path, &whole, &rest),
                     Kind::Request => self.requests(&whole),
+                    Kind::Conversation => conversation(&whole),
                 };
                 lines.extend(said.into_iter().map(|(time, line)| (time, name.clone(), line)));
             }
         }
         lines.sort_by(|a, b| a.0.cmp(&b.0));
+        let shows_all = self.shows_all;
         let mut output = io::stdout().lock();
         let mut write = |(_, name, line): &(String, String, String)| {
             // It comes from programs in the cell.
             let line = plain(line);
-            let cut = line.char_indices().nth(MAX_LINE).map(|(at, _)| at);
+            let cut = line.char_indices().nth(MAX_LINE).map(|(at, _)| at).filter(|_| !shows_all);
             let (line, more) = cut.map_or((line.as_str(), ""), |at| (&line[..at], " ..."));
             writeln!(output, "{name:<width$}  {line}{more}")
         };
@@ -184,20 +203,24 @@ impl Watch {
             let is_from_here = |who: &str| {
                 who.strip_prefix("cell ").is_some_and(|who| self.cells.iter().any(|(name, _)| name == who))
             };
+            // Longer ones are not in the log.
+            let body = text_of(&entry, "body").filter(|_| self.shows_all);
+            let body = body.map(|body| format!(" with {body}")).unwrap_or_default();
+            let request = get("request") + &body;
             let line = match get("what").as_str() {
                 "sent" => {
-                    self.open.insert(get("id"), get("request"));
+                    self.open.insert(get("id"), request);
                     continue;
                 }
                 "arrived" if !is_from_here(&get("program")) => {
-                    self.open.insert(get("id"), format!("{} asked: {}", get("program"), get("request")));
+                    self.open.insert(get("id"), format!("{} asked: {request}", get("program")));
                     continue;
                 }
                 "answer" => match self.open.remove(&get("id")) {
                     Some(request) => format!("{request}: {}", membrane::outcome(&entry)),
                     None => continue,
                 },
-                "stopped" => format!("STOPPED {} by {}: {}", get("request"), get("program"), get("reason")),
+                "stopped" => format!("STOPPED {request} by {}: {}", get("program"), get("reason")),
                 "worked" => format!("{}: {}", get("request"), get("reason")),
                 _ => continue,
             };
@@ -205,6 +228,12 @@ impl Watch {
         }
         lines
     }
+}
+
+/// A transcript has no times, so it is as if it was said just now.
+fn conversation(whole: &[String]) -> Vec<(String, String)> {
+    let said = whole.iter().filter(|line| !line.trim().is_empty());
+    said.map(|line| (date(now()), format!("| {line}"))).collect()
 }
 
 fn service(path: &Path, whole: &[String]) -> Vec<(String, String)> {

@@ -307,6 +307,40 @@ fn in_the_foreground_it_shows_what_happens() {
 }
 
 #[test]
+fn verbose_shows_all_that_is_said() {
+    let test = Test::new();
+    std::fs::write(test.0.path().join("outside.md"), "not of this cell\n").unwrap();
+    let prompt = "Looks after the hall\n    prompt: |\n      You look after the hall.\n      Be polite.\n";
+    test.write("cells.yaml", &CELLS.replacen("Looks after the hall\n", prompt, 1));
+    assert!(test.fails(&["up", "-d", "--verbose"]).contains("nothing is shown"));
+    let shown = test.path("shown");
+    let output = std::fs::File::create(&shown).unwrap();
+    let mut up = test.command(&["up", "--yes", "--verbose"]).stdout(output).spawn().unwrap();
+    let text = || std::fs::read_to_string(&shown).unwrap();
+    test.until("not up", || text().contains("All cells are up"));
+    assert_eq!(
+        test.ok(&["hall-agent", "-c", "cat /etc/prompt.md"]),
+        "You look after the hall.\nBe polite.\n"
+    );
+    let long = "x".repeat(1000);
+    let talk = format!("mkdir -p /transcripts; printf '## Person\\n\\nhello {long}\\n' > /transcripts/a.md");
+    test.ok(&["hall-agent", "-c", &talk]);
+    let send = "wget -qO- --method PUT --header 'content-type: application/json' --body-data";
+    test.ok(&["hall-agent", "-c", &format!("{send} '{{\"celsius\":21}}' cell://pump/setpoint")]);
+    let link = test.in_cell("hall-agent", "tree/transcripts/b.md");
+    std::os::unix::fs::symlink(test.0.path().join("outside.md"), link).unwrap();
+    test.until("no body", || text().contains("PUT cell://pump/setpoint with {\"celsius\":21}: 200"));
+    test.until("no talk", || text().contains(&format!("agent  | ## Person\nagent  | hello {long}\n")));
+    test.ok(&["down"]);
+    up.wait().unwrap();
+    assert!(!text().contains("not of this cell"));
+
+    let both = CELLS.replacen("    files:", "    prompt: Hi\n    files:", 1);
+    test.write("cells.yaml", &both.replace("/etc/settings.toml", "/etc/prompt.md"));
+    assert!(test.fails(&["up", "-d"]).contains("also a file for /etc/prompt.md"));
+}
+
+#[test]
 fn clean_deletes_everything() {
     let test = Test::new();
     assert!(test.ok(&["clean"]).contains("There is nothing to delete."));

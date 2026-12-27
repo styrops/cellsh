@@ -31,8 +31,9 @@ use crate::unit;
 use crate::watch::{Seen, Watch};
 
 pub const USAGE: &str =
-    "       cellsh up [--yes]            make the cells in cells.yaml, or what is new there, and show
-                                    what they do. Ctrl-C ends them
+    "       cellsh up [--yes] [--verbose]  make the cells in cells.yaml, or what is new there, and show
+                                    what they do. Ctrl-C ends them. --verbose also shows all that
+                                    their agents say and think
        cellsh up -d [--yes]         the same, but they run in the background
        cellsh up --check            only say what it would do
        cellsh down                  end all that runs in them. They stay, with their files
@@ -40,6 +41,9 @@ pub const USAGE: &str =
        each with -f FILE for another file than cells.yaml";
 
 const FILE: &str = "cells.yaml";
+
+/// Where an agent in the cell finds its prompt.
+const PROMPT: &str = "/etc/prompt.md";
 
 /// In the folder of a cell: what `up` put there the last time.
 const RECORD: &str = "up";
@@ -88,6 +92,8 @@ struct Source {
 #[serde(default, deny_unknown_fields)]
 struct Wanted {
     purpose: String,
+    /// What an agent in the cell is told, besides what all agents are.
+    prompt: String,
     /// From the folder of the cell to a path in the cell.
     files: BTreeMap<String, String>,
     /// Files, or the names of programs that come with rules.
@@ -358,6 +364,11 @@ impl<'a> Step<'a> {
         let mut all = BTreeMap::new();
         for (from, to) in &wanted.files {
             gather(&project.own_file(name, from)?, to, &mut all)?;
+        }
+        let prompt = wanted.prompt.trim();
+        if !prompt.is_empty() && all.insert(PROMPT.to_string(), format!("{prompt}\n").into_bytes()).is_some()
+        {
+            return Err(format!("there is a prompt, and also a file for {PROMPT}"));
         }
         for (path, data) in &all {
             if let Some((login, _)) = logins.iter().find(|(_, login)| login.is_in(data)) {
@@ -717,6 +728,8 @@ struct How {
     agreed: bool,
     /// Returns when all cells are up, and does not show what they do.
     in_background: bool,
+    /// Shows whole texts, and the conversations of agents.
+    shows_all: bool,
 }
 
 /// False if the cells did not come up, since nobody wanted that.
@@ -893,12 +906,12 @@ fn show(project: &Project) -> Result<()> {
 }
 
 /// Shows what the cells do, until the person or somebody else ends them.
-fn follow(project: &Project, seen: Seen) -> Result<()> {
+fn follow(project: &Project, seen: Seen, shows_all: bool) -> Result<()> {
     let mut cells = Vec::new();
     for name in project.plan.cells.keys() {
         cells.extend(project.cell(name)?.map(|(cell, _)| (name.clone(), cell)));
     }
-    let mut watch = Watch::new(cells, seen)?;
+    let mut watch = Watch::new(cells, seen, shows_all)?;
     say("Ctrl-C ends them. To let them run in the background: cellsh up -d");
     if watch.until(|cells| cells.iter().all(|(_, cell)| is_down(cell) || !cell.exists())) {
         say("All cells were ended.");
@@ -928,8 +941,12 @@ pub fn command(command: &str, args: &[String]) -> Result<i32> {
             ("--check", "up") => how.only_check = true,
             ("--yes", "up") => how.agreed = true,
             ("-d", "up") => how.in_background = true,
+            ("--verbose", "up") => how.shows_all = true,
             _ => return Err(format!("usage:\n{USAGE}")),
         }
+    }
+    if how.in_background && how.shows_all {
+        return Err("with -d nothing is shown, so there is nothing for --verbose".to_string());
     }
     let project = Project::open(file)?;
     match command {
@@ -939,7 +956,7 @@ pub fn command(command: &str, args: &[String]) -> Result<i32> {
             let names = project.plan.cells.keys();
             let seen = Seen::now(names.filter_map(|name| cells::find(&project.whole_name(name))));
             if at_work(|| up(&project, &how))? && !how.in_background {
-                follow(&project, seen)?;
+                follow(&project, seen, how.shows_all)?;
             }
         }
         _ => at_work(|| down(&project))?,

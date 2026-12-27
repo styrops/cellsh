@@ -45,6 +45,7 @@ The file is called `cells.yaml`. Next to it is a folder for each cell, with what
 | `network`  | the name of the [network](NETWORKS.md) that all of them are in                            |
 | `logins`   | where the secrets are that cells need. See [below](#secrets)                              |
 | `purpose`  | what a cell is there for. The other cells see it                                          |
+| `prompt`   | what the agent in the cell is told, besides what all agents are. See [below](#prompts)    |
 | `files`    | what goes into the cell: a file or folder on the left, and its place in the cell on the right |
 | `rules`    | files with [rules](RULES.md), each named after its program. A name without `.rules`, such as `kubectl`, means the rules that come with that program |
 | `services` | which [services](SERVICES.md) run. The file of each one has to be under `files`           |
@@ -76,6 +77,7 @@ Among each other they are `agent` and `pump`, also in the rules.
 |---------------------|-----------------------------------------------------------------------|
 | `cellsh up`         | makes the cells, or does only what is new in the file, and shows what they do. Ctrl-C ends them |
 | `cellsh up -d`      | the same, but the cells run in the background                         |
+| `cellsh up --verbose` | also shows all that the agents say and think, for finding out what goes wrong |
 | `cellsh up --check` | says what it would do, and changes nothing                            |
 | `cellsh up --yes`   | does not ask. Scripts use it with `-d`                                |
 | `cellsh ps`         | which cells are up, and what runs in them                             |
@@ -109,6 +111,33 @@ Long lines are cut. All of it is also in the logs: `cellsh services hall-pump lo
 **Ctrl-C ends all the cells**, like `cellsh down`, and so does closing the terminal. That includes sessions in other
 terminals. If the cells were in the background already, `cellsh up` shows what they do from now on, and Ctrl-C ends
 them too.
+
+**`cellsh up --verbose`** is for finding out why an agent did something. It shows the conversations of all agents as
+they go: what they were told, what they thought, each tool they used and what came back. Nothing is cut, and requests
+are shown with their content, up to 1000 bytes. It can be a lot, and it can hold what should not be seen by all. The
+conversations come from `/transcripts` in each cell, where nucleus writes them.
+
+## Prompts
+
+All agents have the same instructions from nucleus. With `prompt` you tell one of them what its part is:
+
+    cells:
+      climate:
+        purpose: Looks after the temperature in the hall
+        prompt: |
+          You look after the temperature in the hall. People work here from 6 to 18
+          and want at least 20 degrees then. Answer shortly, with numbers.
+        files:
+          climate.md: /memory/index.md
+
+| What              | Who reads it                                                                     |
+|-------------------|----------------------------------------------------------------------------------|
+| `purpose`         | the other cells, so that they know whom to ask                                   |
+| `prompt`          | the agent in the cell, as a part of its system prompt. It is in `/etc/prompt.md` |
+| `/memory/index.md` | the agent too, but it goes on writing there itself                              |
+
+A changed prompt counts from the next conversation on, and `up` starts the services of the cell again. What an agent
+must never do belongs in the rules, since a prompt is only a wish.
 
 ## Secrets
 
