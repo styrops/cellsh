@@ -30,6 +30,7 @@ const COMMANDS: [&str; 17] = [
 ];
 
 const USAGE: &str = "usage: cellsh new NAME              make a cell that lasts
+       cellsh new NAME --like OTHER [--yes]  with the settings, packages and rules of another
        cellsh list [NAME]           the cells, or the packages in one
        cellsh install NAME FILE.bank [--publisher ID] [--passphrase-file FILE] [--rules]
        cellsh remove NAME PACKAGE
@@ -218,6 +219,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
         return None;
     }
     let mut access = Access::default();
+    let mut like = None;
     let (mut with_rules, mut only_stopped, mut watches) = (false, false, false);
     let mut names = Vec::new();
     let mut given = rest.iter();
@@ -228,7 +230,11 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
                 access.passphrase_file = given.next().map(PathBuf::from);
             }
             "--rules" if command == "install" => with_rules = true,
-            "--yes" if command == "rules" => with_rules = true,
+            "--yes" if matches!(command, "rules" | "new") => with_rules = true,
+            "--like" if command == "new" => match given.next() {
+                Some(other) => like = Some(other.as_str()),
+                None => return Some(Err(USAGE.to_string())),
+            },
             "--background" if matches!(command, "cron" | "network") => names.push(arg.as_str()),
             "--watch" if command == "attach" => watches = true,
             "--stopped" if command == "log" => only_stopped = true,
@@ -249,7 +255,7 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
             );
             Ok(())
         }
-        ("new", [name]) => new(name),
+        ("new", [name]) => new(name, like, with_rules),
         ("list", []) => list(),
         ("list", [name]) => list_packages(name),
         ("install", [name, file]) => install(name, file.as_ref(), &access, with_rules),
@@ -273,7 +279,53 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
     Some(result.map(|()| 0))
 }
 
-fn new(name: &str) -> Result<()> {
+/// What a cell has that another one can begin with.
+struct Settings {
+    /// By their whole paths.
+    files: Vec<(String, Vec<u8>)>,
+    rules: Vec<(String, String)>,
+}
+
+/// The files with settings. Everything else is what became of the cell.
+const SETTINGS: [&str; 2] = ["/etc", "/.kube"];
+
+impl Settings {
+    fn of(name: &str) -> Result<Self> {
+        let folder = existing(name)?;
+        let files = Files::default();
+        let cell =
+            Cell::session(&folder, &files, &[], &|| false).map_err(|error| format!("{name}: {error}"))?;
+        let mut found = Vec::new();
+        let own = root::read()?.programs;
+        for package in &cell.packages {
+            let mut names = package.files.iter().filter_map(|file| file.path.strip_prefix("bin/"));
+            let id = &package.bank.id;
+            if let Some(name) = names.find(|name| own.contains_key(*name)) {
+                println!("Left out the package {id}, since cellsh has a program {name} itself");
+                continue;
+            }
+            println!("With the package {id} {}", plain(&package.bank.version));
+            for path in packages::places(package) {
+                if let Some(Found::File(content)) = files.find(&path) {
+                    found.push((path, content.bytes.borrow().clone()));
+                }
+            }
+        }
+        for folder in SETTINGS {
+            let below =
+                files.below(folder).into_iter().map(|(path, content)| (format!("{folder}/{path}"), content));
+            // cellsh writes that one, for each cell.
+            for (path, content) in below.filter(|(path, _)| path != "/etc/hosts") {
+                println!("With {path}");
+                found.push((path, content.bytes.borrow().clone()));
+            }
+        }
+        let rules = Accepted::load(&folder)?.0.into_iter().map(|file| (file.name, file.text)).collect();
+        Ok(Settings { files: found, rules })
+    }
+}
+
+fn new(name: &str, like: Option<&str>, agreed: bool) -> Result<()> {
     if !is_name(name) {
         let reason = "Use letters, digits, - and _, and not the name of a cellsh command";
         return Err(format!("{name:?} cannot be the name of a cell. {reason}"));
@@ -284,6 +336,7 @@ fn new(name: &str) -> Result<()> {
     if folder.exists() {
         return Err(format!("there is a cell {name} already"));
     }
+    let settings = like.map(Settings::of).transpose()?;
     fs::create_dir_all(&cells).map_err(at(&cells))?;
     #[cfg(unix)]
     {
@@ -301,8 +354,16 @@ fn new(name: &str) -> Result<()> {
         for path in ["/tmp"].iter().chain(&PROTECTED) {
             files.make_folders(path)?;
         }
-        mount.commit(&format!("cellsh new {name}"), true)?;
+        for (path, content) in settings.iter().flat_map(|settings| &settings.files) {
+            files.make_folders(path.rsplit_once('/').map_or("/", |(folder, _)| folder))?;
+            files.put(path, content.clone())?;
+        }
+        let like = like.map(|other| format!(" --like {other}")).unwrap_or_default();
+        mount.commit(&format!("cellsh new {name}{like}"), true)?;
         write_draft(&unfinished, COMMON, COMMON_RULES)?;
+        for (command, text) in settings.iter().flat_map(|settings| &settings.rules) {
+            write_draft(&unfinished, command, text)?;
+        }
         let common = RuleFile { name: COMMON.to_string(), program: None, text: COMMON_RULES.to_string() };
         Accepted(vec![common]).save(&unfinished, &format!("cellsh new {name}"))?;
         fs::rename(&unfinished, &folder).map_err(at(&folder))
@@ -312,8 +373,25 @@ fn new(name: &str) -> Result<()> {
         let _ = fs::remove_dir_all(&unfinished);
     })?;
     println!("Made the cell {name}, in {}", folder.display());
+    if let Some(other) = like {
+        use_rules(name, other, agreed)?;
+    }
     println!("Go there with: cellsh {name}");
     Ok(())
+}
+
+/// Lets the rules from another cell count, if the person agrees.
+fn use_rules(name: &str, other: &str, agreed: bool) -> Result<()> {
+    let cell = existing(name)?;
+    let drafts = drafts(&cell)?;
+    let rules = drafts.rules()?;
+    println!("With the rules of {other}:");
+    show_abilities(&rules);
+    if !agreed && (!io::stdin().is_terminal() || !agrees("Allow this?")?) {
+        println!("They do not count. To accept them: cellsh rules apply {name}");
+        return Ok(());
+    }
+    drafts.save(&cell, &format!("cellsh new {name}, with the rules of {other}"))
 }
 
 /// All cells, with their folders.

@@ -94,3 +94,40 @@ fn services_go_on_when_cellsh_is_replaced() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+#[test]
+fn a_new_cell_can_be_like_another() {
+    let test = Test::new();
+    let rules = |cell: &str| test.path(&format!("cellsh/cells/{cell}/rules"));
+    let get = "wget -q http://127.0.0.1:1/a";
+    std::fs::write(rules("work").join("wget.rules"), "allow GET http://127.0.0.1:1/a\n").unwrap();
+    test.ok(&["rules", "apply", "work"]);
+    // This was never accepted there, so it does not go along.
+    std::fs::write(rules("work").join("wget.rules"), "allow GET http://127.0.0.1:1/*\n").unwrap();
+    test.ok(&[
+        "work",
+        "-c",
+        "mkdir -p /etc/systemd/system /memory /.kube; echo model > /etc/nucleus.toml; echo main > /.kube/config; \
+         echo secret > /memory/index.md; echo '*' > /data; \
+         printf '[Service]\\nExecStart=sleep infinity\\n[Install]\\nWantedBy=multi-user.target\\n' > \
+         /etc/systemd/system/a.service; systemctl enable --now a",
+    ]);
+
+    let said = test.ok(&["new", "second", "--like", "work"]);
+    assert!(said.contains("With /etc/nucleus.toml") && said.contains("They do not count"), "{said}");
+    let shown = test.ok(&["second", "-c", "cat /etc/nucleus.toml /.kube/config; ls /"]);
+    assert!(shown.starts_with("model\nmain\n"), "{shown}");
+    assert!(!shown.contains("memory") && !shown.contains("data"), "{shown}");
+    assert!(test.ok(&["services", "second"]).contains("a  inactive      disabled"));
+    assert!(test.run(&["second", "-c", get]).0.contains("not allowed"));
+    test.ok(&["rules", "apply", "second"]);
+    assert!(test.run(&["second", "-c", get]).0.contains("no answer"));
+
+    test.ok(&["new", "third", "--like", "work", "--yes"]);
+    assert!(test.run(&["third", "-c", get]).0.contains("no answer"));
+    assert!(test.run(&["third", "-c", "wget -q http://127.0.0.1:1/b"]).0.contains("not allowed"));
+    for wrong in [vec!["new", "x", "--like", "nobody"], vec!["new", "x", "--like"]] {
+        assert!(!test.run(&wrong).1);
+        assert!(!test.path("cellsh/cells/x").exists());
+    }
+}

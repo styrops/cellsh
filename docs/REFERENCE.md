@@ -37,6 +37,15 @@ in `tree` and the history in `git`, where nothing in the cell can reach it:
 Files that you put in `tree` yourself are taken in the next time the cell starts. A program
 in `bin` or `usr` that was changed there is refused.
 
+**A cell like another.** This makes one that is set up like `work`:
+
+    cellsh new pump --like work
+
+It gets what is in `/etc` and `/.kube`, the packages, and the rules that count in `work`. cellsh shows what the
+rules allow and asks, or takes `--yes`. Everything else stays behind: other files, such as the memory of an
+agent, the history, the schedule and the network. Services come along as files, and none is enabled. The rules
+name the same logins, so the new cell can use those too.
+
 **The log** has a line for each command, with tabs between the parts:
 
     2026-12-24T14:02:11Z	pts/3	grep pressure manual.txt	1

@@ -61,6 +61,13 @@ pub fn installed(files: &Files) -> Result<Vec<Manifest>> {
     }
 }
 
+/// All files of a package, where they are in a cell.
+pub fn places(package: &Manifest) -> impl Iterator<Item = String> {
+    let id = &package.bank.id;
+    let signed = SIGNED.iter().map(move |name| format!("/{SHARE}/{id}/{name}"));
+    package.files.iter().map(move |file| place(id, &file.path)).chain(signed)
+}
+
 pub fn is_plain_name(name: &str) -> bool {
     name.len() <= 64
         && name.starts_with(|c: char| c.is_ascii_alphanumeric())
