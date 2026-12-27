@@ -63,6 +63,7 @@ has it step by step.
 - [The membrane](docs/MEMBRANE.md): every detail of the rules and what they mean
 - [Writing programs](docs/PROGRAMS.md): your own programs, from a template
 - [Networks](docs/NETWORKS.md): cells that ask each other for things
+- [Many cells from one file](docs/UP.md): bring a whole network up at once
 - [Schedules](docs/SCHEDULES.md): run commands at certain times
 - [Services](docs/SERVICES.md): let something run all the time
 - [Requirements](docs/REQUIREMENTS.md): what cellsh must do, and how far it has come

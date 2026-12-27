@@ -425,6 +425,8 @@ dependencies = [
  "rustix",
  "rustls",
  "rustyline",
+ "serde",
+ "serde_yaml_ng",
  "sha2 0.11.3",
  "tempfile",
  "unicode-width",

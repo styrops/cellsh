@@ -9,6 +9,8 @@ called a **network**. This guide makes one, and then explains how it works.
 So far, all cells of a network have to be on the same computer and belong to the same account.
 Several computers are [planned](#not-built-yet).
 
+To describe a whole network in one file and bring it up at once, see [Many cells from one file](UP.md).
+
 ## The five things to know
 
 1. **Being in a network gives no rights.** It only means that the cells know each other's names and

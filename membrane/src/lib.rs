@@ -17,4 +17,4 @@ pub use json::Json;
 pub use number::Number;
 pub use request::header_name;
 pub use request::{Body, Request, Scheme, Url};
-pub use rules::{Accept, COMMON, Keep, Limit, NUMBER, Reading, Rule, Rules, Run, Site};
+pub use rules::{Accept, COMMON, Keep, Limit, NUMBER, Reading, Rule, Rules, Run, Segment, Site};

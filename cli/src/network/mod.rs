@@ -31,6 +31,7 @@ use crate::membrane::{read, text, text_of};
 use crate::repository::{Result, replace};
 use crate::session;
 use crate::started::{DEPTH, itself};
+use crate::up;
 
 pub use members::Directory;
 use members::{FOLDER, KEY, Membership, at, list_file, networks};
@@ -57,6 +58,9 @@ pub const CHAIN: &str = "CELLSH_CHAIN";
 
 const DAYS: u64 = 30;
 const MAX_DAYS: u64 = 3650;
+
+/// `cellsh up` renews a list that counts for fewer seconds than this.
+const RENEW: u64 = 7 * 24 * 60 * 60;
 
 /// How long the one in the background has to show up.
 const PATIENCE: Duration = Duration::from_secs(5);
@@ -88,7 +92,8 @@ fn is_running() -> Result<bool> {
 }
 
 fn has_members() -> Result<bool> {
-    Ok(cells::all()?.iter().any(|(_, cell)| cell.join(FOLDER).join("member").exists()))
+    let is_there = |cell: &Path| cell.join(FOLDER).join("member").exists() && !up::is_down(cell);
+    Ok(cells::all()?.iter().any(|(_, cell)| is_there(cell)))
 }
 
 /// Makes sure that somebody answers for the cells.
@@ -400,12 +405,11 @@ fn new(name: &str, days: &str) -> Result<()> {
     crate::banks::write_new(&key, format!("{secret}\n").as_bytes(), true)?;
     crate::banks::write_new(&unfinished.join("members"), signed.as_bytes(), false)?;
     fs::rename(&unfinished, &folder).map_err(at(&folder))?;
-    println!("Made the network {name}. Its key is in {}", folder.join(KEY).display());
-    println!("Let cells in with: cellsh network add {name} CELL");
     Ok(())
 }
 
-fn add(network: &str, name: &str, known_as: &str) -> Result<()> {
+/// Lets a cell in, and gives its ID.
+fn add(network: &str, name: &str, known_as: &str) -> Result<String> {
     let cell = existing(name)?;
     if !is_name(known_as) {
         return Err(format!(
@@ -429,11 +433,56 @@ fn add(network: &str, name: &str, known_as: &str) -> Result<()> {
         let _ = fs::remove_file(cell.join(FOLDER).join("member"));
         return Err(error);
     }
-    println!("{known_as}  {id}");
-    println!("It is in {} now. What it may do there is in the rules.", network.name);
-    start()?;
-    let socket = talk::socket(&id)?;
-    wait_until(|| Ok(socket.exists()), "nobody answers for the cell. `cellsh network run` shows why")
+    answers(&id, true)?;
+    Ok(id)
+}
+
+/// Waits until somebody answers for a cell, or nobody does any more.
+fn answers(id: &str, wanted: bool) -> Result<()> {
+    let socket = talk::socket(id)?;
+    if wanted {
+        start()?;
+        return wait_until(
+            || Ok(socket.exists()),
+            "nobody answers for the cell. `cellsh network run` shows why",
+        );
+    }
+    wait_until(|| Ok(!is_running()? || !socket.exists()), "the network still answers for the cell")
+}
+
+/// Whether a cell is in a network as it should be, for some days still.
+pub fn is_well(cell: &Path, network: &str, known_as: &str, purpose: &str) -> Result<bool> {
+    let Some(own) = Membership::load(cell)?.filter(|own| own.network == network) else { return Ok(false) };
+    let list = Network::open(network)?.list;
+    let is_it = |member: &&cellsh_network::Member| member.id == own.id;
+    let is_right = |member: &cellsh_network::Member| member.name == known_as && member.purpose == purpose;
+    Ok(list.until > now() + RENEW && list.members.iter().find(is_it).is_some_and(is_right))
+}
+
+/// Makes sure that a cell is in a network, and that others reach it there.
+pub fn join(network: &str, name: &str, known_as: &str, purpose: &str) -> Result<()> {
+    if !networks()?.join(network).exists() {
+        new(network, &DAYS.to_string())?;
+    }
+    match Membership::load(&existing(name)?)?.filter(|own| own.network == network) {
+        Some(own) => answers(&own.id, true)?,
+        None => drop(add(network, name, known_as)?),
+    }
+    let mut network = Network::open(network)?;
+    match network.list.members.iter_mut().find(|member| member.name == known_as) {
+        Some(member) if member.purpose != purpose => member.purpose = purpose.to_string(),
+        _ => {}
+    }
+    // The list counts for some days from now on.
+    network.save()
+}
+
+/// Waits until nobody answers any more for a cell that is down.
+pub fn leaves(cell: &Path) -> Result<()> {
+    match Membership::load(cell)? {
+        Some(own) => answers(&own.id, false),
+        None => Ok(()),
+    }
 }
 
 fn remove(network: &str, name: &str) -> Result<()> {
@@ -515,16 +564,27 @@ fn list(wanted: Option<&str>) -> Result<()> {
     Ok(())
 }
 
+fn tell_of(name: &str) -> Result<()> {
+    println!("Made the network {name}. Its key is in {}", networks()?.join(name).join(KEY).display());
+    println!("Let cells in with: cellsh network add {name} CELL");
+    Ok(())
+}
+
+fn tell_of_member(network: &str, name: &str, id: &str) {
+    println!("{name}  {id}");
+    println!("It is in {network} now. What it may do there is in the rules.");
+}
+
 fn service_file() -> Result<()> {
     crate::cron::print_service("Networks of cellsh", "network run")
 }
 
 pub fn command(args: &[&str]) -> Result<()> {
     match args {
-        ["new", name] => new(name, &DAYS.to_string()),
-        ["new", name, days] => new(name, days),
-        ["add", network, cell] => add(network, cell, cell),
-        ["add", network, cell, name] => add(network, cell, name),
+        ["new", name] => new(name, &DAYS.to_string()).and_then(|()| tell_of(name)),
+        ["new", name, days] => new(name, days).and_then(|()| tell_of(name)),
+        ["add", network, cell] => add(network, cell, cell).map(|id| tell_of_member(network, cell, &id)),
+        ["add", network, cell, name] => add(network, cell, name).map(|id| tell_of_member(network, name, &id)),
         ["remove", network, name] => remove(network, name),
         ["purpose", network, name, text] => purpose(network, name, text),
         ["renew", network] => {

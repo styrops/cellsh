@@ -326,6 +326,37 @@ fn local(time: &ZonedDateTime) -> String {
     time.strftime("%Y-%m-%d %H:%M").to_string()
 }
 
+/// The jobs of a schedule, if each of them can ever run.
+pub fn checked(text: &str) -> Result<Vec<Job>> {
+    let jobs = parse(text)?;
+    let now = ZonedDateTime::now();
+    match jobs.iter().position(|job| job.next(&now).is_none()) {
+        Some(at) => Err(format!("job {} never runs, since there is no such day", at + 1)),
+        None => Ok(jobs),
+    }
+}
+
+/// The schedule that counts.
+pub fn applied_text(cell: &Path) -> Result<Option<String>> {
+    read(&cell.join(applied::FOLDER).join(SCHEDULE))
+}
+
+/// Lets a schedule count that was checked.
+fn apply_text(cell: &Path, text: &str, why: &str) -> Result<()> {
+    let lock = cell_lock(cell)?;
+    let files = [(SCHEDULE.to_string(), Rc::new(text.as_bytes().to_vec()))].into();
+    applied::record(cell, files, |path| path == SCHEDULE, why)?;
+    drop(lock);
+    start()
+}
+
+/// Gives a cell a schedule that was checked, and lets it count.
+pub fn give(cell: &Path, text: &str, why: &str) -> Result<()> {
+    let path = cell.join(SCHEDULE);
+    fs::write(&path, text).map_err(at(&path))?;
+    apply_text(cell, text, why)
+}
+
 fn check(name: &str, apply: bool) -> Result<()> {
     let cell = existing(name)?;
     let path = cell.join(SCHEDULE);
@@ -335,7 +366,7 @@ fn check(name: &str, apply: bool) -> Result<()> {
             path.display()
         ));
     };
-    let jobs = parse(&written)?;
+    let jobs = checked(&written)?;
     if jobs.is_empty() {
         return Err(format!(
             "there is nothing in {}. `cellsh cron off {name}` switches it off",
@@ -353,21 +384,14 @@ fn check(name: &str, apply: bool) -> Result<()> {
             next.push(local(&found));
             time = found;
         }
-        if next.is_empty() {
-            return Err(format!("job {} never runs, since there is no such day", number + 1));
-        }
         println!("     next: {}", next.join(", "));
         println!("     ends after {} at most", duration(job.limit));
     }
     println!("Times are in {}.", now.time_zone().iana_name().unwrap_or("the time zone of this computer"));
     if apply {
-        let lock = cell_lock(&cell)?;
-        let files = [(SCHEDULE.to_string(), Rc::new(written.into_bytes()))].into();
-        applied::record(&cell, files, |path| path == SCHEDULE, &format!("cellsh cron apply {name}"))?;
-        drop(lock);
-        start()?;
+        apply_text(&cell, &written, &format!("cellsh cron apply {name}"))?;
         println!("This schedule counts from now on.");
-    } else if read(&cell.join(applied::FOLDER).join(SCHEDULE))? == Some(written) {
+    } else if applied_text(&cell)? == Some(written) {
         println!("This schedule counts.");
     } else {
         println!("Nothing is wrong. To use it: cellsh cron apply {name}");

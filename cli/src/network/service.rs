@@ -29,6 +29,7 @@ use crate::cells;
 use crate::membrane::{Current, Log, entry, log_folder, milliseconds, number, text, text_of};
 use crate::repository::Result;
 use crate::started::{DEPTH, itself};
+use crate::up;
 
 /// How many cells can take part in something that leads to something else.
 const MAX_CHAIN: usize = 3;
@@ -835,6 +836,7 @@ fn look(all: &All) -> Result<bool> {
     let mut members = BTreeMap::new();
     for (name, cell) in cells::all()? {
         match Membership::load(&cell) {
+            Ok(Some(_)) if up::is_down(&cell) => {}
             Ok(Some(own)) => drop(members.insert(name, (cell, own.id))),
             Ok(None) => {}
             Err(error) => eprintln!("cellsh: {name}: {error}"),

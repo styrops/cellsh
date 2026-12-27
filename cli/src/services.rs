@@ -28,7 +28,7 @@ pub const USAGE: &str = "       cellsh services NAME         what runs in the ce
        cellsh services NAME off|on  end all of them, and let them run again";
 
 /// Where the files of services are in a cell.
-const UNITS: &str = "/etc/systemd/system";
+pub const UNITS: &str = "/etc/systemd/system";
 
 /// The folder of a cell for what this writes down.
 const FOLDER: &str = "services";
@@ -37,7 +37,7 @@ const REPORTS: &str = "reports";
 
 /// How many may run or be enabled. Nobody may be there to notice that there
 /// are more and more.
-const MAX_SERVICES: usize = 5;
+pub const MAX_SERVICES: usize = 5;
 
 /// How many are remembered after they ended.
 const MAX_KNOWN: usize = 32;
@@ -612,6 +612,37 @@ pub fn off(cell: &Path) -> Result<bool> {
     })
 }
 
+/// Lets services run again. Those that are enabled start now.
+fn on(cell: &Path) -> Result<()> {
+    change(cell, |plan| {
+        if plan.off {
+            plan.off = false;
+            plan.services.iter_mut().for_each(|service| service.wishes(service.enabled));
+        }
+        Ok(())
+    })?;
+    if is_on(cell) { cron::start() } else { Ok(()) }
+}
+
+/// Whether a service runs, as its file is now, and also starts with the
+/// computer.
+pub fn is_well(cell: &Path, name: &str) -> Result<bool> {
+    let is_well = |known: Known| known.report.state == State::Active && known.enabled && !known.is_older;
+    Ok(!Plan::load(cell)?.off && known(cell, name)?.is_some_and(is_well))
+}
+
+/// Lets a service run, with its file as it is now.
+pub fn run(cell: &Path, name: &str) -> Result<()> {
+    on(cell)?;
+    start(cell, name, true)
+}
+
+/// Ends a service, which does not start again.
+pub fn end(cell: &Path, name: &str) -> Result<()> {
+    disable(cell, name)?;
+    stop(cell, name)
+}
+
 fn is_name(name: &str) -> bool {
     name.len() <= 64
         && name.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -830,7 +861,7 @@ fn show(lines: impl IntoIterator<Item = String>) -> io::Result<()> {
     output.flush()
 }
 
-fn list(cell: &Path) -> Result<Vec<String>> {
+pub fn list(cell: &Path) -> Result<Vec<String>> {
     let known = all_known(cell)?;
     let width = known.iter().map(|service| service.name.len()).max().unwrap_or(0);
     let line = |service: Known| {
@@ -1046,16 +1077,7 @@ pub fn command(args: &[&str]) -> Result<()> {
         }
         [name, "on"] => {
             let cell = existing(name)?;
-            change(&cell, |plan| {
-                if plan.off {
-                    plan.off = false;
-                    plan.services.iter_mut().for_each(|service| service.wishes(service.enabled));
-                }
-                Ok(())
-            })?;
-            if is_on(&cell) {
-                cron::start()?;
-            }
+            on(&cell)?;
             println!("The services of {name} may run. Those that are enabled start now.");
             Ok(())
         }

@@ -23,10 +23,11 @@ use crate::root;
 use crate::services;
 use crate::session;
 use crate::turn::{self, Info, Presence, Turn};
+use crate::up;
 
-const COMMANDS: [&str; 17] = [
-    "attach", "bank", "cron", "detach", "help", "install", "list", "log", "login", "network", "new",
-    "remove", "rules", "services", "sessions", "stop", "upgrade",
+const COMMANDS: [&str; 20] = [
+    "attach", "bank", "cron", "detach", "down", "help", "install", "list", "log", "login", "network", "new",
+    "ps", "remove", "rules", "services", "sessions", "stop", "up", "upgrade",
 ];
 
 const USAGE: &str = "usage: cellsh new NAME              make a cell that lasts
@@ -44,10 +45,10 @@ const USAGE: &str = "usage: cellsh new NAME              make a cell that lasts
        cellsh stop NAME [SESSION]   end one session, or all in the cell";
 
 /// What a new cell has as its first rules.
-const COMMON_RULES: &str = include_str!("common.rules");
+pub const COMMON_RULES: &str = include_str!("common.rules");
 
 /// The folders that only cellsh changes.
-const PROTECTED: [&str; 3] = ["/bin", "/usr", "/var/log/commands"];
+pub const PROTECTED: [&str; 3] = ["/bin", "/usr", "/var/log/commands"];
 
 fn at(path: &Path) -> impl Fn(io::Error) -> String + '_ {
     move |error| format!("{}: {error}", path.display())
@@ -218,6 +219,9 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
     if matches!(command, "bank" | "login") || !COMMANDS.contains(&command) {
         return None;
     }
+    if matches!(command, "up" | "down" | "ps") {
+        return Some(up::command(command, rest));
+    }
     let mut access = Access::default();
     let mut like = None;
     let (mut with_rules, mut only_stopped, mut watches) = (false, false, false);
@@ -245,11 +249,12 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
     let result = match (command, names.as_slice()) {
         ("help", []) => {
             println!(
-                "{}\n{USAGE}\n{}\n{}\n{}\n{}\n{}",
+                "{}\n{USAGE}\n{}\n{}\n{}\n{}\n{}\n{}",
                 crate::USAGE,
                 cron::USAGE,
                 services::USAGE,
                 network::USAGE,
+                up::USAGE,
                 crate::login::USAGE,
                 crate::banks::USAGE
             );
@@ -280,10 +285,11 @@ pub fn command(args: &[String]) -> Option<Result<i32>> {
 }
 
 /// What a cell has that another one can begin with.
-struct Settings {
+#[derive(Default)]
+pub struct Settings {
     /// By their whole paths.
-    files: Vec<(String, Vec<u8>)>,
-    rules: Vec<(String, String)>,
+    pub files: Vec<(String, Vec<u8>)>,
+    pub rules: Vec<(String, String)>,
 }
 
 /// The files with settings. Everything else is what became of the cell.
@@ -325,7 +331,8 @@ impl Settings {
     }
 }
 
-fn new(name: &str, like: Option<&str>, agreed: bool) -> Result<()> {
+/// Makes a cell, with what is given for its folder, outside of what it sees.
+pub fn create(name: &str, settings: &Settings, given: &[(&str, &str)], why: &str) -> Result<PathBuf> {
     if !is_name(name) {
         let reason = "Use letters, digits, - and _, and not the name of a cellsh command";
         return Err(format!("{name:?} cannot be the name of a cell. {reason}"));
@@ -336,7 +343,6 @@ fn new(name: &str, like: Option<&str>, agreed: bool) -> Result<()> {
     if folder.exists() {
         return Err(format!("there is a cell {name} already"));
     }
-    let settings = like.map(Settings::of).transpose()?;
     fs::create_dir_all(&cells).map_err(at(&cells))?;
     #[cfg(unix)]
     {
@@ -354,24 +360,37 @@ fn new(name: &str, like: Option<&str>, agreed: bool) -> Result<()> {
         for path in ["/tmp"].iter().chain(&PROTECTED) {
             files.make_folders(path)?;
         }
-        for (path, content) in settings.iter().flat_map(|settings| &settings.files) {
-            files.make_folders(path.rsplit_once('/').map_or("/", |(folder, _)| folder))?;
+        for (path, content) in &settings.files {
             files.put(path, content.clone())?;
         }
-        let like = like.map(|other| format!(" --like {other}")).unwrap_or_default();
-        mount.commit(&format!("cellsh new {name}{like}"), true)?;
+        mount.commit(why, true)?;
         write_draft(&unfinished, COMMON, COMMON_RULES)?;
-        for (command, text) in settings.iter().flat_map(|settings| &settings.rules) {
+        for (command, text) in &settings.rules {
             write_draft(&unfinished, command, text)?;
         }
-        let common = RuleFile { name: COMMON.to_string(), program: None, text: COMMON_RULES.to_string() };
-        Accepted(vec![common]).save(&unfinished, &format!("cellsh new {name}"))?;
+        first_rules().save(&unfinished, why)?;
+        for (file, text) in given {
+            let path = unfinished.join(file);
+            fs::write(&path, text).map_err(at(&path))?;
+        }
         fs::rename(&unfinished, &folder).map_err(at(&folder))
     };
     make().inspect_err(|_| {
         // The first error is the one that matters.
         let _ = fs::remove_dir_all(&unfinished);
     })?;
+    Ok(folder)
+}
+
+/// The rules of a cell that nobody gave any.
+pub fn first_rules() -> Accepted {
+    Accepted(vec![RuleFile { name: COMMON.to_string(), program: None, text: COMMON_RULES.to_string() }])
+}
+
+fn new(name: &str, like: Option<&str>, agreed: bool) -> Result<()> {
+    let settings = like.map(Settings::of).transpose()?.unwrap_or_default();
+    let words = like.map(|other| format!(" --like {other}")).unwrap_or_default();
+    let folder = create(name, &settings, &[], &format!("cellsh new {name}{words}"))?;
     println!("Made the cell {name}, in {}", folder.display());
     if let Some(other) = like {
         use_rules(name, other, agreed)?;
@@ -423,7 +442,7 @@ fn list() -> Result<()> {
 
 /// The packages in a cell. Opens nothing, so it also works while the cell is
 /// in use.
-fn packages_in(cell: &Path) -> Result<Vec<Manifest>> {
+pub fn packages_in(cell: &Path) -> Result<Vec<Manifest>> {
     let share = cell.join("tree").join(packages::SHARE);
     let mut folders: Vec<PathBuf> =
         fs::read_dir(&share).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
@@ -483,6 +502,14 @@ fn attach(name: &str, wanted: Option<&str>, watches: bool) -> Result<i32> {
 fn detach(name: &str, wanted: &str) -> Result<()> {
     let cell = existing(name)?;
     session::detach(&cell, &session(name, &cell, wanted)?)
+}
+
+/// Ends all that runs in a cell, and what would start something again.
+pub fn end_all(name: &str, cell: &Path, why: &str) -> Result<()> {
+    cron::off(name, cell, why)?;
+    let had_services = services::off(cell)?;
+    session::stop(cell, &turn::sessions(cell)?)?;
+    if had_services { services::settle(cell) } else { Ok(()) }
 }
 
 fn stop(name: &str, wanted: Option<&str>) -> Result<()> {
@@ -620,7 +647,7 @@ fn approve(manifest: &Manifest, access: &Access) -> Result<()> {
     fs::write(&path, known).map_err(at(&path))
 }
 
-fn agrees(question: &str) -> Result<bool> {
+pub fn agrees(question: &str) -> Result<bool> {
     print!("{question} [y/N] ");
     io::stdout().flush().map_err(|error| error.to_string())?;
     let mut answer = String::new();
@@ -628,7 +655,7 @@ fn agrees(question: &str) -> Result<bool> {
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
 }
 
-fn write_draft(cell: &Path, command: &str, text: &str) -> Result<()> {
+pub fn write_draft(cell: &Path, command: &str, text: &str) -> Result<()> {
     let path = draft(cell, command);
     let folder = cell.join(membrane::DRAFTS);
     fs::create_dir_all(&folder).map_err(at(&folder))?;
@@ -797,7 +824,7 @@ fn add_rules(name: &str, command: &str, agreed: bool) -> Result<()> {
     suggest(name, &folder, program, (command, &text), agreed)
 }
 
-fn plain_lines(text: &str) -> String {
+pub fn plain_lines(text: &str) -> String {
     text.lines().map(plain).collect::<Vec<_>>().join("\n")
 }
 

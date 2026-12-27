@@ -6,6 +6,7 @@ mod banks;
 mod cells;
 mod cron;
 mod internet;
+mod kubeconfig;
 mod log;
 mod login;
 mod membrane;
@@ -23,6 +24,7 @@ mod started;
 mod terminal;
 mod turn;
 mod unit;
+mod up;
 
 use rustix::fs::{FileType, fstat};
 use rustix::stdio::stdin;
@@ -55,6 +57,7 @@ const USAGE: &str =
        cellsh cron ...
        cellsh services ...
        cellsh network ...
+       cellsh up|down|ps ...
 options: --name NAME              call the session so, for `cellsh attach`
          --mount FILE.bank:/PATH  show a bank in the cell, read-only
          --mount FOLDER:/PATH     work in a git folder: each command that changes files is a commit

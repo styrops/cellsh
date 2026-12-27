@@ -13,6 +13,7 @@ use ureq::tls::{Certificate, ClientCert, PemItem, PrivateKey, RootCerts, TlsConf
 
 use crate::banks::plain;
 use crate::cells;
+use crate::membrane;
 use crate::repository::Result;
 
 pub const USAGE: &str = "usage: cellsh login add NAME ADDRESS KIND [--authority FILE]
@@ -78,12 +79,17 @@ impl Login {
             }
             Err(error) => return Err(at(&path)(error)),
         };
-        let json = Json::parse(&text).ok();
-        let get = |field: &str| match json.as_ref()?.field(field)? {
+        Login::read(&text).ok_or_else(|| format!("the login {name} is damaged"))
+    }
+
+    /// Reads what is in the file of a login.
+    pub fn read(text: &str) -> Option<Self> {
+        let json = Json::parse(text).ok()?;
+        let get = |field: &str| match json.field(field)? {
             Json::Text(text) => Some(text.clone()),
             _ => None,
         };
-        let address = get("address").ok_or_else(|| format!("the login {name} is damaged"))?;
+        let address = get("address")?;
         let mut secrets: Vec<String> = get("secret").into_iter().collect();
         let header = match (get("user"), get("header"), get("secret")) {
             (Some(user), _, Some(password)) => {
@@ -97,7 +103,16 @@ impl Login {
         };
         secrets.retain(|secret| secret.len() >= SHORTEST);
         let certificate = get("certificate").zip(get("key"));
-        Ok(Login { address, header, certificate, authority: get("authority"), secrets })
+        Some(Login { address, header, certificate, authority: get("authority"), secrets })
+    }
+
+    /// Whether some data has the secret or the key in it.
+    pub fn is_in(&self, data: &[u8]) -> bool {
+        let key = self.certificate.iter().map(|(_, key)| key.clone());
+        // As it is in a kubeconfig.
+        let encoded = self.certificate.iter().map(|(_, key)| BASE64_STANDARD.encode(key));
+        let mut all = self.secrets.iter().cloned().chain(key).chain(encoded);
+        all.any(|secret| data.windows(secret.len()).any(|part| part == secret.as_bytes()))
     }
 
     /// Whether it may be sent to a site.
@@ -202,81 +217,62 @@ fn secret(question: &str) -> Result<String> {
     } else {
         let mut text = String::new();
         io::stdin().read_to_string(&mut text).map_err(|error| error.to_string())?;
-        text.trim_end_matches(['\r', '\n']).to_string()
+        text
     };
+    checked_secret(&secret)
+}
+
+pub fn checked_secret(text: &str) -> Result<String> {
+    let secret = text.trim_end_matches(['\r', '\n']);
     if secret.is_empty() {
         return Err("the secret is empty".to_string());
     }
     if !secret.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
         return Err("the secret has characters that cannot be sent".to_string());
     }
-    Ok(secret)
+    Ok(secret.to_string())
 }
 
-fn add(name: &str, address: &str, options: &[&str]) -> Result<()> {
-    let path = file(name)?;
-    if path.exists() {
-        return Err(format!("there is a login {name} already. To replace it: cellsh login remove {name}"));
-    }
+/// The file of a login, from its parts, if they fit together.
+pub fn written(address: &str, mut parts: Vec<(&str, String)>) -> Result<String> {
     let site = Site::parse(address)?;
     if site.wildcard {
         return Err("a login is for one host".to_string());
     }
-    let mut fields = vec![("address", site.start())];
-    let mut kinds = 0;
-    let mut given = options.iter();
-    while let Some(option) = given.next() {
-        let mut value = || given.next().map(|value| value.to_string()).ok_or(USAGE);
-        let read = |path: String| fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"));
-        match *option {
-            "--token" => {
-                kinds += 1;
-                fields.push(("secret", secret("Token: ")?));
+    for (name, value) in &mut parts {
+        match *name {
+            "user" if value.contains(':') => {
+                return Err("the name of a user cannot have a colon".to_string());
             }
-            "--user" => {
-                kinds += 1;
-                let user = value()?;
-                if user.contains(':') {
-                    return Err("the name of a user cannot have a colon".to_string());
-                }
-                fields.push(("user", user));
-                fields.push(("secret", secret("Password: ")?));
+            "header" => *value = cellsh_membrane::header_name(value)?,
+            "certificate" | "authority" => {
+                certificates(value).ok_or(format!("there is no certificate in PEM for the {name}"))?;
             }
-            "--header" => {
-                kinds += 1;
-                fields.push(("header", cellsh_membrane::header_name(&value()?)?));
-                fields.push(("secret", secret("Secret: ")?));
+            "key" => {
+                PrivateKey::from_pem(value.as_bytes()).map_err(|_| "there is no key in PEM")?;
             }
-            "--certificate" => {
-                kinds += 1;
-                let text = read(value()?)?;
-                certificates(&text).ok_or("there is no certificate in PEM in that file")?;
-                fields.push(("certificate", text));
-            }
-            "--key" => {
-                let text = read(value()?)?;
-                PrivateKey::from_pem(text.as_bytes()).map_err(|_| "there is no key in PEM in that file")?;
-                fields.push(("key", text));
-            }
-            "--authority" => {
-                let text = read(value()?)?;
-                certificates(&text).ok_or("there is no certificate in PEM in that file")?;
-                fields.push(("authority", text));
-            }
-            _ => return Err(USAGE.to_string()),
+            _ => {}
         }
     }
-    let has = |name| fields.iter().any(|(field, _)| *field == name);
-    if kinds > 1 || has("certificate") != has("key") || fields.len() == 1 {
-        return Err(USAGE.to_string());
-    }
+    let has = |name| parts.iter().any(|(part, _)| *part == name);
     if site.scheme != Scheme::Https && (has("certificate") || has("authority")) {
         return Err("certificates are only for https".to_string());
     }
-    let json =
-        Json::Fields(fields.into_iter().map(|(name, value)| (name.to_string(), Json::Text(value))).collect());
-    let folder = folder()?;
+    let address = ("address".to_string(), Json::Text(site.start()));
+    let parts = parts.into_iter().map(|(name, value)| (name.to_string(), Json::Text(value)));
+    Ok(format!("{}\n", Json::Fields([address].into_iter().chain(parts).collect())))
+}
+
+/// What is in the file of a login, if there is one.
+pub fn stored(name: &str) -> Result<Option<String>> {
+    membrane::read(&file(name)?)
+}
+
+/// Keeps a login, in place of one with the same name.
+pub fn keep(name: &str, written: &str) -> Result<()> {
+    let (folder, path) = (folder()?, file(name)?);
     fs::create_dir_all(&folder).map_err(at(&folder))?;
+    let temporary = folder.join(format!(".{name}.{}", std::process::id()));
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
@@ -285,10 +281,54 @@ fn add(name: &str, address: &str, options: &[&str]) -> Result<()> {
         fs::set_permissions(&folder, fs::Permissions::from_mode(0o700)).map_err(at(&folder))?;
         options.mode(0o600);
     }
-    let mut file = options.open(&path).map_err(at(&path))?;
-    file.write_all(format!("{json}\n").as_bytes()).map_err(at(&path))?;
-    println!("Added the login {name} for {}", site.start());
-    println!("To use it, write in common.rules:\n  site NAME {}\n    login {name}", site.start());
+    let write = || {
+        options.open(&temporary)?.write_all(written.as_bytes())?;
+        fs::rename(&temporary, &path)
+    };
+    write().map_err(at(&path)).inspect_err(|_| {
+        // The first error is the one that matters.
+        let _ = fs::remove_file(&temporary);
+    })
+}
+
+fn add(name: &str, address: &str, options: &[&str]) -> Result<()> {
+    let path = file(name)?;
+    if path.exists() {
+        return Err(format!("there is a login {name} already. To replace it: cellsh login remove {name}"));
+    }
+    // Before anybody types a secret.
+    Site::parse(address)?;
+    let mut parts = Vec::new();
+    let mut kinds = 0;
+    let mut given = options.iter();
+    while let Some(option) = given.next() {
+        let mut value = || given.next().map(|value| value.to_string()).ok_or(USAGE);
+        let read = |path: String| fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"));
+        kinds += i32::from(!matches!(*option, "--key" | "--authority"));
+        match *option {
+            "--token" => parts.push(("secret", secret("Token: ")?)),
+            "--user" => {
+                parts.push(("user", value()?));
+                parts.push(("secret", secret("Password: ")?));
+            }
+            "--header" => {
+                parts.push(("header", value()?));
+                parts.push(("secret", secret("Secret: ")?));
+            }
+            "--certificate" => parts.push(("certificate", read(value()?)?)),
+            "--key" => parts.push(("key", read(value()?)?)),
+            "--authority" => parts.push(("authority", read(value()?)?)),
+            _ => return Err(USAGE.to_string()),
+        }
+    }
+    let has = |name| parts.iter().any(|(part, _)| *part == name);
+    if kinds > 1 || has("certificate") != has("key") || parts.is_empty() {
+        return Err(USAGE.to_string());
+    }
+    keep(name, &written(address, parts)?)?;
+    let site = Site::parse(address)?.start();
+    println!("Added the login {name} for {site}");
+    println!("To use it, write in common.rules:\n  site NAME {site}\n    login {name}");
     Ok(())
 }
 
@@ -299,6 +339,7 @@ fn list() -> Result<()> {
         .flatten()
         .flatten()
         .filter_map(|entry| entry.file_name().into_string().ok())
+        .filter(|name| file(name).is_ok())
         .collect();
     names.sort();
     if names.is_empty() {
