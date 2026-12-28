@@ -95,5 +95,5 @@ Nobody can get these back if you delete them.
 | `can't find crate for std`, `wasm32-wasip1`    | `rustup target add wasm32-wasip1`. If it stays, `which cargo` should be in `~/.cargo/bin` |
 | `requires rustc 1.98` or the like              | `rustup update`                                         |
 | `linker cc not found`                          | install a C compiler, see above                         |
-| `No route to host` in `cellsh log` on a Mac, although `curl` reaches it | allow your terminal, and `cellsh` if it is there, in System Settings > Privacy & Security > Local Network, and open the terminal again |
+| `No route to host` in `cellsh log` on a Mac, although `curl` reaches it | allow your terminal in System Settings > Privacy & Security > Local Network, and open it again. In tmux it may be refused without a question: use a window without tmux, and start the cells again there |
 | `No such file or directory` for a program      | the folder with the source was moved. Make the link again |
