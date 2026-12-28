@@ -104,7 +104,7 @@ does not go for a cell that is not kept, or for `-c`.
     cellsh cron now work 1       # run job 1 now
     cellsh cron off work         # `cellsh stop work` does this too
     cellsh cron start            # run the schedules, after the computer has started
-    cellsh cron service          # a file for systemd, to do that by itself
+    cellsh cron service          # a file for systemd or launchd, to do that by itself
 
 [Schedules](SCHEDULES.md) explains the lines, and what happens when something goes wrong.
 
@@ -195,7 +195,7 @@ find a secret that the other side sends back in another form, such as encoded. L
     cellsh ps                               # which are up, and what runs there
     cellsh clean                            # delete all cells, networks and logins. It asks first
     cellsh network start | stop             # answer for the cells, in the background, or no more
-    cellsh network service                  # a file for systemd, to start with the computer
+    cellsh network service                  # a file for systemd or launchd, to start with the computer
 
 In a cell, `/etc/hosts` lists the others, `ping` finds out whether one is there, `wget` asks at `cell://NAME/BOX`, and
 `mailbox` tells and takes. [Networks](NETWORKS.md) explains all of it.

@@ -104,12 +104,19 @@ impl Test {
     /// Ends the one that answers for the cells, as if the power went out.
     fn kill_service(&self) {
         let lock = self.folder.path().join("cellsh/network.lock");
-        let inode = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&lock).unwrap());
-        let locks = std::fs::read_to_string("/proc/locks").unwrap();
-        let line = locks.lines().find(|line| line.contains(&format!(":{inode} "))).unwrap();
-        let process = line.split_whitespace().nth(4).unwrap();
-        assert!(Command::new("kill").args(["-KILL", process]).status().unwrap().success());
-        self.until("it ends", || !std::path::Path::new(&format!("/proc/{process}/exe")).exists());
+        let process = if cfg!(target_os = "macos") {
+            let output = Command::new("/usr/sbin/lsof").arg("-t").arg(&lock).output().unwrap();
+            String::from_utf8(output.stdout).unwrap().trim().to_string()
+        } else {
+            let inode = std::os::unix::fs::MetadataExt::ino(&std::fs::metadata(&lock).unwrap());
+            let locks = std::fs::read_to_string("/proc/locks").unwrap();
+            let line = locks.lines().find(|line| line.contains(&format!(":{inode} "))).unwrap();
+            line.split_whitespace().nth(4).unwrap().to_string()
+        };
+        let signal =
+            |signal| Command::new("kill").args([signal, process.as_str()]).output().unwrap().status.success();
+        assert!(signal("-KILL"));
+        self.until("it ends", || !signal("-0"));
     }
 }
 

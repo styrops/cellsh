@@ -43,7 +43,7 @@ Cells can also ask each other for things, and each keeps its own rights:
 
 ## Try it
 
-Needs Linux, Rust 1.98 or later, a C compiler, `curl`, `patch` and `make`. [Installing](docs/INSTALL.md)
+Needs Linux or macOS, Rust 1.98 or later, a C compiler, `curl`, `patch` and `make`. [Installing](docs/INSTALL.md)
 has it step by step.
 
     rustup target add wasm32-wasip1

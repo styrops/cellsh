@@ -39,7 +39,7 @@ pub const USAGE: &str =
        cellsh cron drop NAME JOB    take away a job that a program planned
        cellsh cron start            run the schedules, in the background
        cellsh cron run              the same, but stay here
-       cellsh cron service          a file for systemd, to start with the computer";
+       cellsh cron service          a file for systemd or launchd, to start with the computer";
 
 /// The file, both as a person writes it and as it counts.
 const SCHEDULE: &str = "schedule";
@@ -595,17 +595,27 @@ fn now_command(name: &str, job: &str) -> Result<()> {
     Ok(())
 }
 
-/// Writes a file for systemd that keeps a command of cellsh running.
+/// Writes a file for systemd, or for launchd on macOS, that keeps a command of
+/// cellsh running.
 pub fn print_service(about: &str, command: &str) -> Result<()> {
     let program = std::env::current_exe().map_err(|error| error.to_string())?.display().to_string();
     let data = cells::home()?;
     let data = data.parent().unwrap_or(&data).display().to_string();
+    let file = if cfg!(target_os = "macos") {
+        for_launchd(&program, &data, command)
+    } else {
+        for_systemd(&program, &data, about, command)?
+    };
+    println!("{file}");
+    Ok(())
+}
+
+fn for_systemd(program: &str, data: &str, about: &str, command: &str) -> Result<String> {
     // systemd gives these a meaning of their own.
-    if let Some(name) = [&program, &data].into_iter().find(|name| name.contains(['"', '\\', '%', '$', '\n']))
-    {
+    if let Some(name) = [program, data].into_iter().find(|name| name.contains(['"', '\\', '%', '$', '\n'])) {
         return Err(format!("{name:?}: this name cannot be used for systemd"));
     }
-    println!(
+    Ok(format!(
         "[Unit]
 Description={about}
 
@@ -618,8 +628,33 @@ KillMode=process
 
 [Install]
 WantedBy=default.target"
-    );
-    Ok(())
+    ))
+}
+
+fn for_launchd(program: &str, data: &str, command: &str) -> String {
+    let safe = |text: &str| text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+    let words: String = std::iter::once(program)
+        .chain(command.split(' '))
+        .map(|word| format!("<string>{}</string>", safe(word)))
+        .collect();
+    // The first word of the command tells the two services apart.
+    let which = command.split(' ').next().unwrap_or_default();
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>com.github.styrops.cellsh.{which}</string>
+  <key>ProgramArguments</key><array>{words}</array>
+  <key>EnvironmentVariables</key><dict><key>XDG_DATA_HOME</key><string>{}</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <!-- What runs goes on when this starts again. -->
+  <key>AbandonProcessGroup</key><true/>
+</dict>
+</plist>"#,
+        safe(data)
+    )
 }
 
 pub fn command(args: &[&str]) -> Result<()> {
@@ -648,5 +683,23 @@ pub fn command(args: &[&str]) -> Result<()> {
         }
         ["service"] => print_service("Schedules and services of cellsh", "cron run"),
         _ => Err(format!("usage:\n{USAGE}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{for_launchd, for_systemd};
+
+    #[test]
+    fn the_files_that_start_with_the_computer() {
+        let file = for_systemd("/bin/cellsh", "/data", "About", "cron run").unwrap();
+        assert!(file.contains("ExecStart=\"/bin/cellsh\" cron run\n"), "{file}");
+        assert!(for_systemd("/a%b", "/data", "About", "cron run").is_err());
+        let file = for_launchd("/a & b/cellsh", "/data", "network run");
+        assert!(file.contains("cellsh.network</string>"), "{file}");
+        assert!(
+            file.contains("<string>/a &amp; b/cellsh</string><string>network</string><string>run</string>"),
+            "{file}"
+        );
     }
 }

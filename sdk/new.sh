@@ -17,7 +17,17 @@ for file in $(cd "$sdk/template" && git ls-files --cached --others --exclude-sta
     sed "s/belt/$name/g" "$sdk/template/$file" > "$to"
 done
 # Where cellsh is, seen from there.
-repo=$(realpath --relative-to="$folder" "$sdk/..")
-sed -i "s|path = \"../cell\"|path = \"$repo/sdk/cell\"|" "$folder/Cargo.toml"
-sed -i "s|^CELLSH_REPO ?= .*|CELLSH_REPO ?= \$(CURDIR)/$repo|" "$folder/Makefile"
+cellsh=$(dirname "$sdk") from=$folder repo=
+until case $cellsh/ in "${from%/}"/*) true ;; *) false ;; esac; do
+    from=$(dirname "$from") repo=../$repo
+done
+rest=${cellsh#"${from%/}"}
+repo=$repo${rest#/}
+# Not `sed -i`, which is another one on macOS.
+change() {
+    sed "$1" "$2" > "$2.new"
+    mv "$2.new" "$2"
+}
+change "s|path = \"../cell\"|path = \"${repo%/}/sdk/cell\"|" "$folder/Cargo.toml"
+change "s|^CELLSH_REPO ?= .*|CELLSH_REPO ?= \$(CURDIR)/${repo%/}|" "$folder/Makefile"
 echo "Made $folder. Try it with: make -C $folder test"

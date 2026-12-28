@@ -161,10 +161,15 @@ mod tests {
             assert_eq!(who, 7);
             let longest = "x".repeat(MAX_RECORD);
             for text in ["", "{}", &longest] {
-                near.send(text).unwrap();
-                assert_eq!(far.receive().unwrap(), text);
-                far.send(text).unwrap();
-                assert_eq!(near.receive().unwrap(), text);
+                // At the same time, since a long one may not fit in between.
+                std::thread::scope(|both| {
+                    both.spawn(|| near.send(text).unwrap());
+                    assert_eq!(far.receive().unwrap(), text);
+                });
+                std::thread::scope(|both| {
+                    both.spawn(|| far.send(text).unwrap());
+                    assert_eq!(near.receive().unwrap(), text);
+                });
             }
             assert!(near.send(&"x".repeat(MAX_RECORD + 1)).is_err());
         }

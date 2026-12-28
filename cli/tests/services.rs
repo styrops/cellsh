@@ -1,6 +1,8 @@
 //! What runs in a cell all the time, without a session.
 #![cfg(unix)]
 
+mod process;
+
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant};
@@ -82,10 +84,7 @@ impl Test {
     fn keeper(&self) -> Option<String> {
         let output = Command::new("pgrep").args(["-f", "cellsh cron run --background"]).output().unwrap();
         let place = format!("XDG_DATA_HOME={}", self.0.path().display());
-        let is_ours = |id: &&str| {
-            std::fs::read(format!("/proc/{id}/environ"))
-                .is_ok_and(|all| all.split(|byte| *byte == 0).any(|one| one == place.as_bytes()))
-        };
+        let is_ours = |id: &&str| process::has_variable(id, &place);
         text(&output.stdout).lines().find(is_ours).map(str::to_string)
     }
 
@@ -265,8 +264,14 @@ fn they_start_again_with_the_computer() {
 
     test.kill_keeper();
     let plan = test.cell("services/plan");
-    let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap();
+    let boot = if cfg!(target_os = "macos") {
+        let output = Command::new("sysctl").args(["-n", "kern.bootsessionuuid"]).output().unwrap();
+        text(&output.stdout)
+    } else {
+        std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap()
+    };
     let before = std::fs::read_to_string(&plan).unwrap();
+    assert!(before.contains(boot.trim()));
     std::fs::write(&plan, before.replace(boot.trim(), "another")).unwrap();
     test.ok(&["cron", "start"]);
     wait("the one that is enabled", || {

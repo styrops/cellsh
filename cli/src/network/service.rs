@@ -176,9 +176,14 @@ fn checked(rule: &Rule, outcome: Outcome) -> (Outcome, Option<String>) {
 
 fn is_closed(stream: &UnixStream) -> bool {
     use rustix::event::{PollFd, PollFlags, poll};
-    let mut polled = [PollFd::new(stream, PollFlags::RDHUP | PollFlags::IN)];
+    // macOS has no RDHUP. Its HUP already says that the other side writes no more.
+    #[cfg(target_os = "macos")]
+    let hangup = PollFlags::HUP;
+    #[cfg(not(target_os = "macos"))]
+    let hangup = PollFlags::RDHUP;
+    let mut polled = [PollFd::new(stream, hangup | PollFlags::IN)];
     let now = rustix::event::Timespec { tv_sec: 0, tv_nsec: 0 };
-    let ended = PollFlags::RDHUP | PollFlags::HUP | PollFlags::ERR;
+    let ended = hangup | PollFlags::HUP | PollFlags::ERR;
     poll(&mut polled, Some(&now)).is_err() || polled[0].revents().intersects(ended)
 }
 

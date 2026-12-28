@@ -49,7 +49,7 @@ pub const USAGE: &str =
        cellsh network drop CELL BOX              throw away the first thing that waits in a box
        cellsh network start|stop                 answer for the cells, in the background, or no more
        cellsh network run                        the same, but stay here
-       cellsh network service                    a file for systemd, to start with the computer";
+       cellsh network service                    a file for systemd or launchd, to start with the computer";
 
 /// Tells a session which programs may send requests, if another cell led to
 /// it, and which cells those are.

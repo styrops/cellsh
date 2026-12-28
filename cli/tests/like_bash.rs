@@ -12,14 +12,30 @@ fn run(mut command: Command, script: &Path) -> Output {
     command.output().expect(error)
 }
 
+/// The one of macOS is from 2007, and differs too much to compare with. `BASH_5`
+/// names another one.
+fn bash() -> Option<String> {
+    let bash = std::env::var("BASH_5").unwrap_or("/bin/bash".to_string());
+    let output = Command::new(&bash).args(["-c", "echo ${BASH_VERSINFO[0]}"]).output().unwrap();
+    let version: u32 = String::from_utf8_lossy(&output.stdout).trim().parse().unwrap();
+    (version >= 5).then_some(bash)
+}
+
 #[test]
 fn scripts_give_the_same_result_as_in_bash() {
+    let Some(bash) = bash() else {
+        if cfg!(not(target_os = "macos")) {
+            panic!("this needs Bash 5");
+        }
+        eprintln!("not compared: there is no Bash 5. Name one with BASH_5");
+        return;
+    };
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/scripts");
     let mut failed = Vec::new();
     let mut count = 0;
     for entry in std::fs::read_dir(folder).unwrap() {
         let script = entry.unwrap().path();
-        let mut bash = Command::new("/bin/bash");
+        let mut bash = Command::new(&bash);
         bash.arg("--norc");
         let wanted = run(bash, &script);
         let found = run(Command::new(env!("CELLSH", "run the tests with `make test`")), &script);

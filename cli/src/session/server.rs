@@ -240,11 +240,12 @@ fn new_terminal(size: (u16, u16)) -> io::Result<(File, File)> {
     fcntl_setfd(&ours, FdFlags::CLOEXEC)?;
     grantpt(&ours)?;
     unlockpt(&ours)?;
-    tcsetwinsize(&ours, window(size))?;
-    ioctl_fionbio(&ours, true)?;
     let name = ptsname(&ours, Vec::new())?.into_string().map_err(|_| io::ErrorKind::InvalidData)?;
     let flags = rustix::fs::OFlags::RDWR | rustix::fs::OFlags::NOCTTY | rustix::fs::OFlags::CLOEXEC;
     let theirs = rustix::fs::open(name, flags, rustix::fs::Mode::empty())?;
+    // On macOS neither works before the other end is open.
+    tcsetwinsize(&ours, window(size))?;
+    ioctl_fionbio(&ours, true)?;
     Ok((ours.into(), theirs.into()))
 }
 

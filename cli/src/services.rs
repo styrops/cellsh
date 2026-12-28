@@ -75,7 +75,19 @@ fn at(path: &Path) -> impl Fn(io::Error) -> String + '_ {
 /// Tells one start of the computer from the next.
 fn boot() -> String {
     // Without it, services go on after a restart as if there was none.
-    fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default().trim().to_string()
+    #[cfg(not(target_os = "macos"))]
+    let id = fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    let id = {
+        // Asked for often, and the same for as long as this runs.
+        static ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        ID.get_or_init(|| {
+            let mut asked = std::process::Command::new("/usr/sbin/sysctl");
+            let output = asked.args(["-n", "kern.bootsessionuuid"]).output();
+            output.map(|output| String::from_utf8_lossy(&output.stdout).into_owned()).unwrap_or_default()
+        })
+    };
+    id.trim().to_string()
 }
 
 /// A service as it should be.

@@ -88,6 +88,11 @@ gone after a restart. With systemd, it can start by itself:
     loginctl enable-linger
 
 The last line lets it run when you are not logged in. Without systemd, run `cellsh cron start`.
+
+On macOS the same command writes a file for launchd, which counts from the next login on:
+
+    cellsh cron service > ~/Library/LaunchAgents/com.github.styrops.cellsh.cron.plist
+
 `cellsh cron list` says if nothing runs the schedules.
 
 ## What you decide, and what you do not

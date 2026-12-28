@@ -300,7 +300,7 @@ A process in the background answers for the cells. It starts by itself when a ce
 started, nobody can ask your cells anything until then. To have it there from the beginning:
 
     cellsh network start       # now
-    cellsh network service     # a file for systemd
+    cellsh network service     # a file for systemd, or for launchd on macOS
     cellsh network stop
 
 ## A program that others can talk to

@@ -2,6 +2,8 @@
 //! and that no secret comes into a cell.
 #![cfg(unix)]
 
+mod process;
+
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -365,11 +367,8 @@ fn clean_deletes_everything() {
     }
     // Nothing of it runs, and the files of the person are still there.
     let processes = Command::new("pgrep").args(["-f", "cellsh --service hall-pump"]).output().unwrap();
-    let is_ours = |id: &str| {
-        let ours = format!("XDG_RUNTIME_DIR={}", test.0.path().display());
-        std::fs::read(format!("/proc/{id}/environ"))
-            .is_ok_and(|all| all.split(|byte| *byte == 0).any(|one| one == ours.as_bytes()))
-    };
+    let ours = format!("XDG_RUNTIME_DIR={}", test.0.path().display());
+    let is_ours = |id: &str| process::has_variable(id, &ours);
     assert!(!String::from_utf8_lossy(&processes.stdout).lines().any(is_ours));
     assert!(test.path("agent/settings.toml").exists());
     test.ok(&["up", "-d", "--yes"]);

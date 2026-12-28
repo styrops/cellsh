@@ -40,6 +40,18 @@ pub fn end_with_parent() {
     // Without this it only goes on for longer than anybody needs it.
     #[cfg(target_os = "linux")]
     let _ = rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::TERM));
+    // Other systems do not tell, so this looks. An orphan gets another parent.
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        use rustix::process::{Signal, getpid, getppid, kill_process};
+        let parent = getppid();
+        let _ = std::thread::Builder::new().spawn(move || {
+            while getppid() == parent {
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let _ = kill_process(getpid(), Signal::TERM);
+        });
+    }
 }
 
 /// Starts cellsh again, as it is now. Its file may be another one since an

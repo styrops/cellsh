@@ -13,12 +13,14 @@ cellsh is built from its source. That takes a few minutes, and 1.5 GB of disk.
 
 ## What you need
 
-- Linux
+- Linux or macOS
 - Rust 1.98 or later, from [rustup.rs](https://rustup.rs). The Rust of a Linux distribution is often
-  too old, and cannot always build WebAssembly
+  too old, and cannot always build WebAssembly. That of Homebrew cannot either
 - `git`, `curl`, `make`, `patch` and a C compiler. On Debian and Ubuntu:
 
       sudo apt install build-essential git curl
+
+  On macOS, `xcode-select --install` brings all of them
 
 The build loads libraries and the source of ripgrep, so it needs the internet. cellsh itself does not.
 
