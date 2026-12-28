@@ -20,7 +20,9 @@ cellsh is built from its source. That takes a few minutes, and 1.5 GB of disk.
 
       sudo apt install build-essential git curl
 
-  On macOS, `xcode-select --install` brings all of them
+  On macOS:
+
+      xcode-select --install
 
 The build loads libraries and the source of ripgrep, so it needs the internet. cellsh itself does not.
 
@@ -43,7 +45,8 @@ and open a new terminal:
 
     export PATH="$HOME/.local/bin:$PATH"
 
-In fish, run `fish_add_path ~/.local/bin` once.
+In zsh, which is the usual shell of a Mac, the same line belongs in `~/.zshrc`. In fish, run
+`fish_add_path ~/.local/bin` once.
 
 ## See that it works
 
@@ -92,4 +95,5 @@ Nobody can get these back if you delete them.
 | `can't find crate for std`, `wasm32-wasip1`    | `rustup target add wasm32-wasip1`. If it stays, `which cargo` should be in `~/.cargo/bin` |
 | `requires rustc 1.98` or the like              | `rustup update`                                         |
 | `linker cc not found`                          | install a C compiler, see above                         |
+| `No route to host` in `cellsh log` on a Mac, although `curl` reaches it | allow your terminal, and `cellsh` if it is there, in System Settings > Privacy & Security > Local Network, and open the terminal again |
 | `No such file or directory` for a program      | the folder with the source was moved. Make the link again |
