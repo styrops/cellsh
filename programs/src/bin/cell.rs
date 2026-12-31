@@ -15,12 +15,12 @@ const PROGRAM: programs::Program = programs::Program {
        cell broadcast TEXT ... ask all others
 
 CELL is a name or the start of an ID. The other cell needs somebody who answers,
-such as `nucleus serve`, and the rules on both sides must allow it:
+such as `agent serve`, and the rules on both sides must allow it:
 
   cell.rules here           allow PUT cell://CELL/message
                               body text up to 4000
                               reply text up to 8000
-  nucleus.rules over there  accept PUT THIS_CELL /message
+  agent.rules over there    accept PUT THIS_CELL /message
                               body text up to 4000
                               reply text up to 8000
                               answer within 10 minutes
